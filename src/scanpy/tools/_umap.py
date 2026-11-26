@@ -108,6 +108,7 @@ def umap(  # noqa: PLR0913
     If :attr:`scanpy.settings.preset` is :attr:`~scanpy.Preset.ScanpyV2Preview`,
     the graph is derived from the neighbors’ distances by :func:`scanpy.neighbors.refine.umap`,
     whatever connectivities :func:`~scanpy.pp.neighbors` stored.
+    A graph without distances is used as it is.
 
     .. _umap-learn: https://github.com/lmcinnes/umap
 
@@ -280,16 +281,14 @@ def umap(  # noqa: PLR0913
 def _umap_graph(neighbors: NeighborsView | None, /) -> CSBase:
     """Get the weighted graph that UMAP lays out.
 
-    If `preset` is `ScanpyV2Preview`, it’s derived from the kNN distances,
+    If `preset` is `ScanpyV2Preview` and there are kNN distances, it’s derived from them,
     otherwise it’s the connectivities.
     """
-    if settings.preset is Preset.ScanpyV2Preview:
+    is_v2 = settings.preset is Preset.ScanpyV2Preview
+    if is_v2 and neighbors is not None and "distances" in neighbors:
         from ..neighbors._v2._graph import _knn_graph
         from ..neighbors.refine import umap as fuzzy_simplicial_set
 
-        if neighbors is None or "distances" not in neighbors:
-            msg = "Did not find kNN distances. Run `sc.pp.neighbors` first."
-            raise ValueError(msg)
         return fuzzy_simplicial_set(_knn_graph(neighbors["distances"]))
     if neighbors is None or "connectivities" not in neighbors:
         msg = "Did not find a neighborhood graph. Run `sc.pp.neighbors` first."

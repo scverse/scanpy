@@ -274,3 +274,15 @@ def test_umap_v2_uses_distances() -> None:
             sc.pp.neighbors(adata, use="obsm.X_pca", refine=refine)
             embeddings.append(sc.tl.umap(adata, rng=0, out=True))
     assert_array_equal(*embeddings)
+
+
+@needs.scanpy2
+def test_umap_v2_graph_without_distances() -> None:
+    """With `ScanpyV2Preview`, a graph that has no kNN distances is laid out as it is."""
+    adata = pbmc68k_reduced()
+    adata.obsp["other"] = adata.obsp["connectivities"]
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        other = sc.tl.umap(adata, use="obsp.other", rng=0, out=True)
+        del adata.obsp["distances"]
+        expected = sc.tl.umap(adata, rng=0, out=True)
+    assert_array_equal(other, expected)

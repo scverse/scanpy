@@ -350,19 +350,11 @@ def test_use_stored(
 
 
 @needs.anndata_acc
-@pytest.mark.parametrize(
-    "preset",
-    [
-        sc.Preset.ScanpyV1,
-    ],
-)
-def test_use_rep_str_is_legacy(
-    subtests: pytest.Subtests, adata_pca: AnnData, preset: sc.Preset
-) -> None:
-    """A deprecated `use_rep` string is an `.obsm` key under every preset."""
+def test_use_rep_str_is_legacy(subtests: pytest.Subtests, adata_pca: AnnData) -> None:
+    """A deprecated `use_rep` string is an `.obsm` key."""
     expected = adata_pca.copy()
     sc.pp.neighbors(expected, use=A.obsm["X_pca"])
-    with subtests.test("obsm key"), sc.settings.override(preset=preset):
+    with subtests.test("obsm key"):
         with pytest.warns(FutureWarning, match=r"argument use_rep is deprecated"):
             sc.pp.neighbors(adata_pca, use_rep="X_pca")
         np.testing.assert_allclose(
@@ -370,7 +362,6 @@ def test_use_rep_str_is_legacy(
         )
     with (
         subtests.test("acc spec rejected"),
-        sc.settings.override(preset=preset),
         pytest.warns(FutureWarning, match=r"argument use_rep is deprecated"),
         pytest.raises(ValueError, match=r"Did not find obsm\.X_pca"),
     ):
@@ -547,8 +538,13 @@ def test_v2_distances() -> None:
     with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
         expected = sc.pp.neighbors(adata, use="obsm.X_pca", out=True)
         actual = sc.pp.neighbors(adata, distances=expected.distances, out=True)
+        dense = sc.pp.neighbors(
+            adata, distances=expected.distances.toarray(), refine=None, out=True
+        )
     for e, a in zip(expected, actual, strict=True):
         np.testing.assert_array_equal(e.toarray(), a.toarray())
+    # every off-diagonal entry of dense distances is a neighbor
+    np.testing.assert_array_equal(np.diff(dense.distances.indptr), adata.n_obs - 1)
 
 
 @needs.scanpy2
@@ -581,6 +577,28 @@ def test_v2_binary() -> None:
         res = sc.pp.neighbors(adata, use="obsm.X_pca", refine="binary", out=True)
     edges = res.distances.toarray() > 0
     np.testing.assert_array_equal(res.connectivities.toarray(), edges | edges.T)
+
+
+def test_pp_dir() -> None:
+    """`pp.neighbors` and `pp.bbknn` are chosen by preset on access, and still listed."""
+    assert {"bbknn", "neighbors"} <= set(dir(sc.pp))
+
+
+@needs.scanpy2
+def test_v2_no_zero_weights() -> None:
+    """Connectivities that are 0 as float32 aren’t stored, as in umap-learn."""
+    x = pbmc68k_reduced().obsm["X_pca"]
+    adata = AnnData(np.concatenate([x[:50]] * 4 + [x[50:200]]))  # with duplicates
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        binary, umap = (
+            sc.pp.neighbors(
+                adata, use="X", search=search.sklearn(5), refine=refine, out=True
+            )
+            for refine in ["binary", "umap"]
+        )
+    assert umap.connectivities.data.all()
+    assert umap.connectivities.nnz < binary.connectivities.nnz
+    np.testing.assert_array_equal(np.diff(umap.distances.indptr), 5)
 
 
 @needs.scanpy2
@@ -667,3 +685,47 @@ def test_v2_settings_in_uns(tmp_path: Path) -> None:
     assert params["refine"] == "umap"
     assert params["refine_params"] == dict(local_connectivity=2)
     adata.write_h5ad(tmp_path / "adata.h5ad")
+
+
+@needs.scanpy2
+@pytest.mark.parametrize(
+    ("kwargs", "error", "pattern"),
+    [
+        pytest.param({}, TypeError, r"Pass `use`", id="no_use"),
+        pytest.param(
+            dict(use="obsm.X_pca", search="nope"),
+            ValueError,
+            r"`search` needs to be one of",
+            id="search",
+        ),
+        pytest.param(
+            dict(use="obsm.X_pca", refine="nope"),
+            ValueError,
+            r"`refine` needs to be one of",
+            id="refine",
+        ),
+        pytest.param(
+            dict(use="obsm.X_pca", refine=partial(refine.phenograph, symmetrize="x")),
+            ValueError,
+            r"`symmetrize` needs to be",
+            id="symmetrize",
+        ),
+        pytest.param(
+            dict(use="obsm.X_pca", distances=np.zeros((700, 700))),
+            TypeError,
+            r"can’t be passed if `distances` are given",
+            id="use_and_distances",
+        ),
+        pytest.param(
+            dict(distances=np.zeros((3, 3))),
+            ValueError,
+            r"`distances` need to have shape \(700, 700\)",
+            id="distances_shape",
+        ),
+    ],
+)
+def test_v2_errors(kwargs: dict, error: type[Exception], pattern: str) -> None:
+    adata = pbmc68k_reduced()
+    sc.settings.preset = sc.Preset.ScanpyV2Preview
+    with pytest.raises(error, match=pattern):
+        sc.pp.neighbors(adata, **kwargs)

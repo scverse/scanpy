@@ -12,11 +12,12 @@ from scipy import sparse
 from ... import logging as logg
 from ..._compat import fullname
 from ..._utils import _doc_params
+from ..._utils._doctests import doctest_needs
 from ...get._out import _out_dests, _write_dests
 from ...get._uns import _use_to_uns
 from ...get._use import _get_arr, _resolve_obs
 from .._common import NEIGHBORS_KINDS, _metadata, _neighbors_dests
-from .._doc import doc_out
+from .._doc import doc_out, doc_refine, doc_returns, doc_use_search
 from .._types import NeighborsResult
 from . import _refine as refiners
 from . import _search as searches
@@ -40,7 +41,8 @@ if TYPE_CHECKING:
     )
 
 
-@_doc_params(out=doc_out)
+@doctest_needs("scanpy2")
+@_doc_params(use=doc_use_search, refine=doc_refine, out=doc_out, returns=doc_returns)
 def neighbors(
     adata: AnnData,
     *,
@@ -62,11 +64,7 @@ def neighbors(
     ----------
     adata
         Annotated data matrix.
-    use
-        Data to search:
-        a :class:`~anndata.acc.LayerAcc` (e.g. `A.X`, `A.layers[...]`) or
-        :class:`~anndata.acc.MultiAcc` (e.g. `A.obsm[...]`).
-        :class:`str`\ s are :meth:`~anndata.acc.AdAcc.resolve`\ d, e.g. `'obsm.pca'`.
+    {use}
         Required unless `distances` are given.
     distances
         Precomputed distances between observations, an `n_obs` × `n_obs` matrix
@@ -79,35 +77,31 @@ def neighbors(
         A name means the function in :mod:`scanpy.neighbors.search` with its defaults:
         `'sklearn'`.
         If `None`, `'sklearn'`.
-    refine
-        Derives connectivities from the kNN distances
-        (a :class:`~scipy.sparse.csr_array` without self-loops, each row sorted by distance).
-        A callable, or the name of a function in :mod:`scanpy.neighbors.refine`:
-        `'binary'`, `'umap'`, `'gauss'`, `'phenograph'`, or `'seurat'`.
-        Configure one with :func:`functools.partial`,
-        e.g. `partial(sc.neighbors.refine.umap, local_connectivity=2)`.
+    {refine}
         If `None`, skip it: there are no connectivities.
     {out}
 
     Returns
     -------
-    Returns the outputs if `out=True`, else `None`.
-    By default sets the following fields (see `out` for others):
+    {returns}
 
-    `adata.obsp['connectivities']` : :class:`scipy.sparse.csr_array` (dtype `float32`)
-        Weighted adjacency matrix of the neighborhood graph.
-    `adata.obsp['distances']` : :class:`scipy.sparse.csr_array` (dtype `float32`)
-        Distances to each observation’s neighbors, each row sorted by distance.
-    `adata.uns['neighbors']` : :class:`dict`
-        neighbors parameters, and the `.obsp` keys the matrices were written to.
-        The parameters include the settings of `search` (from its `get_params`)
-        and of `refine` (from a :func:`functools.partial`).
+    Examples
+    --------
+    >>> import scanpy as sc
+    >>> from anndata.acc import A
+    >>> sc.settings.preset = sc.Preset.ScanpyV2Preview
+    >>> adata = sc.datasets.pbmc68k_reduced()
+    >>> sc.pp.neighbors(adata, use=A.obsm["pca"])
+    >>> # 30 nearest neighbors by cosine distance, and Seurat’s shared nearest neighbor graph
+    >>> search = sc.neighbors.search.sklearn(30, metric="cosine")
+    >>> sc.pp.neighbors(adata, use=A.obsm["pca"], search=search, refine="seurat")
+
+    See Also
+    --------
+    :doc:`/how-to/knn-transformers`
 
     """
     # check arguments
-    if isinstance(search, str) and search not in searches.__all__:
-        msg = f"`search` needs to be one of {searches.__all__} or a transformer, got {search!r}."
-        raise ValueError(msg)
     refine_fn = _refine_fn(refine)
     dests = _out_dests(
         out, None, dests=_neighbors_dests, kinds=NEIGHBORS_KINDS, uns=True
@@ -118,10 +112,10 @@ def neighbors(
     # search, or take the given distances, and normalize them to a kNN graph
     if distances is None:
         search = "sklearn" if search is None else search
-        transformer = getattr(searches, search)() if isinstance(search, str) else search
+        transformer = _transformer(search)
 
         if use is None:
-            msg = "Pass `use`, e.g. `use=A.obsm['X_pca']`, or `distances`."
+            msg = "Pass `use`, e.g. `use=A.obsm['pca']`, or `distances`."
             raise TypeError(msg)
         use = _resolve_obs(use, rep=True)
 
@@ -148,6 +142,18 @@ def neighbors(
     return _write(adata, vals, dests, start=start, params=params)
 
 
+def _transformer(
+    search: KnnTransformerLike | _Search, /, *args: int
+) -> KnnTransformerLike:
+    """Get the search named `search`, created with `args`, or `search` itself."""
+    if not isinstance(search, str):
+        return search
+    if search not in searches.__all__:
+        msg = f"`search` needs to be one of {searches.__all__} or a transformer, got {search!r}."
+        raise ValueError(msg)
+    return getattr(searches, search)(*args)
+
+
 def _refine_fn(refine: _Refine | _RefineFn | None, /) -> _RefineFn | None:
     """Get the refiner named `refine`, or `refine` itself."""
     if refine is None or callable(refine):
@@ -162,10 +168,14 @@ def _result(
     connectivities: SpBase | None, distances: CSRBase, /
 ) -> NeighborsResult[CSRBase | None]:
     """Get the outputs as float32 CSR arrays, keeping the order of `distances`’ rows."""
+    if connectivities is not None:
+        connectivities = sparse.csr_array(connectivities, dtype=np.float32)  # noqa: TID251
+        # a weight of 0, e.g. after rounding to float32, is no edge
+        if not connectivities.data.all():
+            connectivities = connectivities.copy()
+            connectivities.eliminate_zeros()
     return NeighborsResult(
-        None
-        if connectivities is None
-        else sparse.csr_array(connectivities, dtype=np.float32),  # noqa: TID251
+        connectivities,
         sparse.csr_array(  # noqa: TID251
             (distances.data.astype(np.float32), distances.indices, distances.indptr),
             shape=distances.shape,
