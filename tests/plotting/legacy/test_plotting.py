@@ -485,6 +485,11 @@ def test_group_plots_match_dense_reference(
         (["g2", "g0"], "score", {}),
         (["g2", "g0"], ["cell", "group"], {}),
         (["g2", "g0"], ["group", "cell"], {}),
+        # `obs` columns plotted next to genes
+        (["score", "g0"], "group", {"layer": "double"}),
+        (["score", "g0"], "group", {"use_raw": True}),
+        (["S2", "score"], "group", {"gene_symbols": "symbol"}),
+        (["score", "g0"], "group", {"log": True}),
     ],
 )
 def test_matrixplot_data_selection(
@@ -520,6 +525,26 @@ def test_backed_plot_respects_var_name_order(tmp_path: Path, fmt: Callable) -> N
 
     expected = sc.pl.matrixplot(adata, var_names, "group", return_fig=True)
     pd.testing.assert_frame_equal(plot.values_df, expected.values_df)
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "boolean"])
+@pytest.mark.parametrize("mean_only_expressed", [False, True])
+def test_dotplot_leaves_out_missing_values(
+    dtype: str, *, mean_only_expressed: bool
+) -> None:
+    adata = _grouped_adata(_VALUES.copy())
+    adata.obs["n"] = pd.array([1, None, 1, 1, 1, None], dtype=dtype)
+    plot = sc.pl.dotplot(
+        adata,
+        ["n", "g0"],
+        "group",
+        mean_only_expressed=mean_only_expressed,
+        return_fig=True,
+    )
+    # a missing value counts neither as expressed nor as a cell
+    np.testing.assert_allclose(plot.dot_size_df["n"], [1, 1, 1])
+    np.testing.assert_allclose(plot.dot_color_df["n"], [1, 1, 1])
+    plot.make_figure()
 
 
 def test_invalid_var_names_are_rejected() -> None:

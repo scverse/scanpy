@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from matplotlib import colormaps, gridspec
 from matplotlib import pyplot as plt
-from pandas.api.types import is_numeric_dtype
+from pandas.api.types import is_extension_array_dtype, is_numeric_dtype
 from scipy import sparse
 
 from ... import logging as logg
@@ -97,7 +97,7 @@ def _select_features(
     layer: str | None,
     gene_symbols: str | None,
 ):
-    """Select `names` from `var` and `obs`, or `None` if any of them is invalid."""
+    """Select `names` from `var` and `obs`, or `None` if this needs a table."""
     source = adata.raw if use_raw else adata
     lookup = pd.Index(
         source.var_names if gene_symbols is None else source.var[gene_symbols]
@@ -112,9 +112,12 @@ def _select_features(
     ):
         return None
     for key in obs_keys:
-        if not is_numeric_dtype(adata.obs[key]):
+        column = adata.obs[key]
+        if not is_numeric_dtype(column):
             msg = f"Column {key!r} of adata.obs is not numeric, so it can’t be plotted."
             raise TypeError(msg)
+        if is_extension_array_dtype(column) and column.hasnans:
+            return None  # pandas leaves `pd.NA` out of counts, unlike NaN
     matrix = source.X if layer is None else adata.layers[layer]
     if adata.isbacked:  # backed data can only be indexed in increasing order
         order = np.argsort(indices)
@@ -160,11 +163,10 @@ def _prepare_plot_data(
 
     kwargs = dict(use_raw=use_raw, log=log, layer=layer, gene_symbols=gene_symbols)
     data = _select_features(adata, names, **kwargs)
-    if data is None:  # invalid names: the table-based code raises the errors
-        _, table = _prepare_dataframe(
+    if data is None:  # also where invalid names raise their errors
+        _, data = _prepare_dataframe(
             adata, names, groupby, num_categories=num_categories, **kwargs
         )
-        data = table.to_numpy(np.float64, na_value=np.nan)
 
     categorical = pd.Categorical(groups)
     return categorical.categories, categorical, groups.name, data, names
@@ -310,11 +312,11 @@ class BasePlot:
     def obs_tidy(self) -> pd.DataFrame:
         """Cell-level plotting data, materialized lazily for plots that need it."""
         if self._obs_tidy is None:
-            data = (
-                self._plot_data.toarray()
-                if isinstance(self._plot_data, CSBase)
-                else np.asarray(self._plot_data)
-            )
+            data = self._plot_data
+            if isinstance(data, CSBase):
+                data = data.toarray()
+            elif isinstance(data, DaskArray):
+                data = data.compute()
             frame = pd.DataFrame(data, columns=self._plot_var_names)
             frame = frame.loc[:, self.var_names]
             frame.index = pd.CategoricalIndex(
@@ -330,10 +332,14 @@ class BasePlot:
     def _aggregate(self, func: AggType, *, data=None) -> pd.DataFrame:
         """Aggregate the plotting data per group."""
         data = self._plot_data if data is None else data
-        if func == "mean" and isinstance(data, np.ndarray) and np.isnan(data).any():
-            # unlike `_aggregate`, pandas skips NaN values
+        is_table = isinstance(data, pd.DataFrame)
+        if is_table or (
+            func == "mean" and isinstance(data, np.ndarray) and np.isnan(data).any()
+        ):
+            # unlike `_aggregate`, pandas skips missing values
             grouped = pd.DataFrame(data).groupby(self._groupby_obs, observed=False)
-            values = grouped.mean().to_numpy()
+            result = grouped.agg(func)
+            values = (result.astype(np.float64) if is_table else result).to_numpy()
         else:
             with np.errstate(divide="ignore", invalid="ignore"):  # empty categories
                 values = _aggregate(data, by=self._groupby_obs, func=func)[func]

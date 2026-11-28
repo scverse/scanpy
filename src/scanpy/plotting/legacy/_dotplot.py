@@ -6,6 +6,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING
 
 import numpy as np
+import pandas as pd
 from matplotlib import colormaps
 from scipy.sparse import SparseEfficiencyWarning
 
@@ -28,13 +29,22 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from typing import Any, Literal, Self
 
-    import pandas as pd
     from anndata import AnnData
     from matplotlib.axes import Axes
     from matplotlib.colors import Colormap, Normalize
 
     from ._baseplot_class import _VarNames
     from ._utils import ColorLike, _AxesSubplot
+
+
+def _zero_unexpressed(data, expressed):
+    """Set values that are not expressed to 0, keeping the type of `data`."""
+    if isinstance(data, CSBase):
+        return data.multiply(expressed)
+    if isinstance(data, pd.DataFrame):
+        # nullable booleans can't hold 0, and `where` can't use missing conditions
+        return data.astype(np.float64).where(expressed.fillna(value=False), 0)
+    return np.where(expressed, data, 0)
 
 
 @set_module("scanpy.pl")
@@ -242,11 +252,7 @@ class DotPlot(BasePlot):
 
         if dot_color_df is None:
             if self.mean_only_expressed:
-                expressed_values = (
-                    self._plot_data.multiply(expressed)
-                    if isinstance(self._plot_data, CSBase)
-                    else np.where(expressed, self._plot_data, 0)
-                )
+                expressed_values = _zero_unexpressed(self._plot_data, expressed)
                 expressed_sum = self._aggregate("sum", data=expressed_values)
                 expressed_count = self._aggregate("sum", data=expressed)
                 dot_color_df = expressed_sum.div(expressed_count).fillna(0)
