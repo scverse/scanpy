@@ -13,7 +13,7 @@ from ... import logging as logg
 from ..._compat import CSBase, set_module, warn
 from ..._settings import Default, settings
 from ..._utils import _doc_params
-from ._baseplot_class import BasePlot, _zero_nan, doc_common_groupby_plot_args
+from ._baseplot_class import BasePlot, _fill_nan, doc_common_groupby_plot_args
 from ._docs import doc_common_plot_args, doc_show_save_ax, doc_vboundnorm
 from ._utils import (
     _create_white_to_color_gradient,
@@ -35,6 +35,18 @@ if TYPE_CHECKING:
 
     from ._baseplot_class import _VarNames
     from ._utils import ColorLike, _AxesSubplot
+
+
+def _is_expressed(data, cutoff: float):
+    """Boolean ``data > cutoff``, with the same sparsity and laziness as `data`."""
+    if isinstance(data, CSBase):
+        # for a negative cutoff, scipy counts NaN as greater than the cutoff
+        data = _fill_nan(data, -np.inf)
+    with warnings.catch_warnings():
+        # A negative cutoff makes zeros count as expressed, so scipy warns that
+        # the comparison is inefficient; the result is still what we want.
+        warnings.simplefilter("ignore", SparseEfficiencyWarning)
+        return data > cutoff
 
 
 @set_module("scanpy.pl")
@@ -232,11 +244,7 @@ class DotPlot(BasePlot):
 
         Refactored to helper to satisfy complexity checks.
         """
-        with warnings.catch_warnings():
-            # A negative cutoff makes zeros count as expressed, so scipy warns that
-            # the comparison is inefficient; the result is still what we want.
-            warnings.simplefilter("ignore", SparseEfficiencyWarning)
-            expressed = self._plot_data > self.expression_cutoff
+        expressed = _is_expressed(self._plot_data, self.expression_cutoff)
 
         if dot_size_df is None:
             dot_size_df = self._aggregate("mean", data=expressed)
@@ -244,7 +252,7 @@ class DotPlot(BasePlot):
         if dot_color_df is None:
             if self.mean_only_expressed:
                 expressed_values = (
-                    _zero_nan(self._plot_data).multiply(expressed)
+                    _fill_nan(self._plot_data).multiply(expressed)
                     if isinstance(self._plot_data, CSBase)
                     else np.where(expressed, self._plot_data, 0)
                 )

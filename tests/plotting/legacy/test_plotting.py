@@ -808,7 +808,7 @@ def test_nan_values_are_skipped_in_group_means(array_type: Callable) -> None:
 
 
 @pytest.mark.parametrize("array_type", VALID_ARRAY_TYPES)
-@pytest.mark.parametrize("expression_cutoff", [0, 1.5])
+@pytest.mark.parametrize("expression_cutoff", [-1, 0, 1.5])
 @pytest.mark.parametrize("mean_only_expressed", [False, True])
 def test_dotplot_with_nan_matches_dense_reference(
     array_type: Callable, expression_cutoff: float, *, mean_only_expressed: bool

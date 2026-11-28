@@ -78,19 +78,19 @@ def _contains_nan(data) -> bool:
     return bool(np.isnan(data.data if isinstance(data, CSBase) else data).any())
 
 
-def _zero_nan(data):
-    """Replace NaN by 0 (sparse data stays sparse, dask data lazy)."""
+def _fill_nan(data, value: float = 0):
+    """Replace NaN by `value` (sparse data stays sparse, dask data lazy)."""
     if not _contains_nan(data):
         return data
     if isinstance(data, DaskArray):
         import dask.array as da
 
-        return da.where(da.isnan(data), 0, data)
+        return da.where(da.isnan(data), value, data)
     if isinstance(data, CSBase):
         filled = data.copy()
-        filled.data = np.where(np.isnan(data.data), 0, data.data)
+        filled.data = np.where(np.isnan(data.data), value, data.data)
         return filled
-    return np.where(np.isnan(data), 0, data)
+    return np.where(np.isnan(data), value, data)
 
 
 def _nan_skipping_mean(data, by: pd.Categorical):
@@ -108,7 +108,7 @@ def _nan_skipping_mean(data, by: pd.Categorical):
         missing.data = np.isnan(data.data).astype(data.dtype)
     else:
         xp, missing = np, np.isnan(data).astype(data.dtype)
-    total = _aggregate(_zero_nan(data), by=by, func="sum")["sum"]
+    total = _aggregate(_fill_nan(data), by=by, func="sum")["sum"]
     n_missing = _aggregate(missing, by=by, func="sum")["sum"]
     n_observed = _group_counts(by, None)[:, None] - n_missing
     # a NaN denominator gives NaN without the warning that dividing 0 by 0 would
