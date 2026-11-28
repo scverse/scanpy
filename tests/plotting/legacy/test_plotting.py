@@ -522,6 +522,14 @@ def test_backed_plot_respects_var_name_order(tmp_path: Path, fmt: Callable) -> N
     pd.testing.assert_frame_equal(plot.values_df, expected.values_df)
 
 
+def test_invalid_var_names_are_rejected() -> None:
+    adata = _grouped_adata(_VALUES.copy())
+    with pytest.raises(TypeError, match=r"'group' of adata\.obs is not numeric"):
+        sc.pl.matrixplot(adata, ["g0", "group"], "score", return_fig=True)
+    with pytest.raises(KeyError, match="Could not find key"):
+        sc.pl.matrixplot(adata, ["missing"], "group", return_fig=True)
+
+
 def test_unobserved_category_and_replaced_obs_tidy() -> None:
     adata = _grouped_adata(sparse.csr_matrix(_VALUES))  # noqa: TID251
     adata.obs["group"] = adata.obs["group"].cat.add_categories("d")

@@ -109,9 +109,12 @@ def _select_features(
         len(indices) != len(features)
         or (indices < 0).any()
         or lookup.isin(obs_keys).any()
-        or not all(is_numeric_dtype(adata.obs[key]) for key in obs_keys)
     ):
         return None
+    for key in obs_keys:
+        if not is_numeric_dtype(adata.obs[key]):
+            msg = f"Column {key!r} of adata.obs is not numeric, so it can’t be plotted."
+            raise TypeError(msg)
     matrix = source.X if layer is None else adata.layers[layer]
     if adata.isbacked:  # backed data can only be indexed in increasing order
         order = np.argsort(indices)
