@@ -885,6 +885,26 @@ def test_obs_tidy_property_matches_prepare_dataframe(
     pd.testing.assert_frame_equal(plot.obs_tidy, expected, check_dtype=False)
 
 
+@pytest.mark.parametrize(
+    "groupby",
+    [["cell", "group"], ["group", "cell"]],
+    ids=["index-first", "index-last"],
+)
+def test_groupby_list_with_obs_index_matches_prepare_dataframe(
+    groupby: list[str],
+) -> None:
+    adata = _grouped_adata(_PARITY_VALUES, pd.Categorical(list("bbaacc")))
+    adata.obs.index.name = "cell"
+    passed = list(groupby)
+
+    categories, expected = _prepare_dataframe(adata, ["g2", "g0"], groupby)
+    plot = sc.pl.matrixplot(adata, ["g2", "g0"], passed, return_fig=True, show=False)
+
+    assert passed == groupby  # the argument is not modified
+    assert list(plot.categories) == list(categories)
+    pd.testing.assert_frame_equal(plot.obs_tidy, expected, check_dtype=False)
+
+
 def test_obs_tidy_property_expands_duplicate_var_names() -> None:
     adata = _grouped_adata(
         sparse.csr_matrix(_PARITY_VALUES),  # noqa: TID251

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from itertools import product
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
@@ -20,6 +19,8 @@ from ..._utils import check_use_raw, sanitize_anndata
 from ...get._aggregated import _aggregate, _group_counts
 from ._anndata import (
     VarGroups,
+    _check_groupby,
+    _groupby_categorical,
     _plot_dendrogram,
     _plot_var_groups_brackets,
     _reorder_categories_after_dendrogram,
@@ -148,92 +149,41 @@ def _add_obs_columns(matrix, obs_values: np.ndarray, is_obs: Sequence[bool]):
     return merged[:, positions]
 
 
-def _prepare_plot_data(  # noqa: PLR0912, PLR0915
+def _group_observations(
+    adata: AnnData, groupby: str | Sequence[str] | None, num_categories: int
+) -> pd.Series:
+    """Make the categorical to group by, reading only `adata.obs`."""
+    keys = [groupby] if isinstance(groupby, str) else list(groupby or [])
+    index_key = _check_groupby(adata, keys)
+    if index_key is not None:
+        # like `_prepare_dataframe`, the key referring to the index comes last
+        keys.remove(index_key)
+    grouping = adata.obs[keys].copy()
+    if index_key is not None:
+        grouping[index_key] = adata.obs.index
+        keys.append(index_key)
+    return _groupby_categorical(grouping, keys or None, num_categories)
+
+
+def _find_features(
     adata: AnnData,
-    var_names: Sequence[str],
-    groupby: str | Sequence[str] | None,
+    names: Sequence[str],
     *,
-    use_raw: bool | None,
-    log: bool,
-    num_categories: int,
-    layer: str | None,
+    use_raw: bool,
     gene_symbols: str | None,
-):
-    """Select plotting data while preserving sparse and backed representations."""
-    sanitize_anndata(adata)
-    use_raw = check_use_raw(adata, use_raw, layer=layer)
+) -> tuple[list[int], list[str], list[bool]]:
+    """Look up each name in `adata.obs` and `var`.
 
-    if groupby is None:
-        groupby_keys = []
-    elif isinstance(groupby, str):
-        groupby_keys = [groupby]
-    else:
-        groupby_keys = list(groupby)
-
-    groupby_index = None
-    for group in groupby_keys:
-        if group not in [*adata.obs, adata.obs.index.name]:
-            index_msg = (
-                f' or index name "{adata.obs.index.name}"'
-                if adata.obs.index.name is not None
-                else ""
-            )
-            msg = (
-                "groupby has to be a valid observation. "
-                f"Given {group}, is not in observations: "
-                f"{adata.obs.columns.tolist()} {index_msg}"
-            )
-            raise ValueError(msg)
-        if group in adata.obs.columns and group == adata.obs.index.name:
-            msg = (
-                f"Given group {group} is both and index and a column level, "
-                "which is ambiguous."
-            )
-            raise ValueError(msg)
-        if group == adata.obs.index.name:
-            groupby_index = group
-
-    grouping = adata.obs[[key for key in groupby_keys if key != groupby_index]].copy()
-    if groupby_index is not None:
-        grouping[groupby_index] = adata.obs.index
-        grouping = grouping[groupby_keys]
-
-    if not groupby_keys:
-        categorical = pd.Series(np.repeat("", adata.n_obs)).astype("category")
-    elif len(groupby_keys) == 1 and is_numeric_dtype(grouping[groupby_keys[0]]):
-        categorical = pd.cut(grouping[groupby_keys[0]], num_categories)
-    elif len(groupby_keys) == 1:
-        categorical = grouping[groupby_keys[0]].astype("category")
-        categorical.name = groupby_keys[0]
-    else:
-        # join the group values using "_" to make a new category; rows missing any
-        # value stay NaN, and `object` keeps `1` from turning into "1.0"
-        parts = [
-            grouping[key].map(str, na_action="ignore").astype(object)
-            for key in groupby_keys
-        ]
-        levels = [
-            grouping[key].astype("category").cat.categories for key in groupby_keys
-        ]
-        # categories in product order of each column's categories
-        all_cats = list(dict.fromkeys("_".join(map(str, k)) for k in product(*levels)))
-        categorical = pd.Series(
-            pd.Categorical(
-                parts[0].str.cat([p.to_numpy() for p in parts[1:]], sep="_"),
-                categories=all_cats,
-            ),
-            index=grouping.index,
-            name="_".join(groupby_keys),
-        ).cat.remove_unused_categories()
-
+    Returns the positions in `var` of the names that are features, the names that are
+    (numeric) `obs` columns, and for each name in order whether it is an `obs` column.
+    """
     var = adata.raw.var if use_raw else adata.var
     lookup = pd.Index(var[gene_symbols]) if gene_symbols is not None else var.index
-    unique_var_names = list(dict.fromkeys(var_names))
     source = f"adata.var[{gene_symbols!r}]" if gene_symbols else "adata.var_names"
-    indices: list[int] = []  # positions in `var` of the names that are features
-    obs_keys: list[str] = []  # names that are (numeric) `obs` columns
-    is_obs: list[bool] = []  # per name, in order: is it an `obs` column?
-    for name in unique_var_names:
+    indices: list[int] = []
+    obs_keys: list[str] = []
+    is_obs: list[bool] = []
+    for name in names:
         in_obs, in_var = name in adata.obs.columns, name in lookup
         if in_obs and in_var:
             msg = f"The key {name!r} is found in both adata.obs and {source}."
@@ -256,7 +206,13 @@ def _prepare_plot_data(  # noqa: PLR0912, PLR0915
             raise KeyError(msg)
         indices.append(int(location))
         is_obs.append(False)
+    return indices, obs_keys, is_obs
 
+
+def _feature_matrix(
+    adata: AnnData, indices: list[int], *, use_raw: bool, layer: str | None
+):
+    """Select the feature columns at `indices`, or `None` if there are none."""
     if layer is not None:
         matrix = adata.layers[layer]
     elif use_raw:
@@ -265,13 +221,37 @@ def _prepare_plot_data(  # noqa: PLR0912, PLR0915
         matrix = adata.X
 
     if not indices:
-        matrix = None
-    elif adata.isbacked:
+        return None
+    if adata.isbacked:
+        # backed data can only be indexed in increasing order
         order = np.argsort(indices)
         reverse = np.argsort(order)
-        matrix = matrix[:, np.asarray(indices)[order]][:, reverse]
-    else:
-        matrix = matrix[:, indices]
+        return matrix[:, np.asarray(indices)[order]][:, reverse]
+    return matrix[:, indices]
+
+
+def _prepare_plot_data(
+    adata: AnnData,
+    var_names: Sequence[str],
+    groupby: str | Sequence[str] | None,
+    *,
+    use_raw: bool | None,
+    log: bool,
+    num_categories: int,
+    layer: str | None,
+    gene_symbols: str | None,
+):
+    """Select plotting data while preserving sparse and backed representations."""
+    sanitize_anndata(adata)
+    use_raw = check_use_raw(adata, use_raw, layer=layer)
+
+    categorical = _group_observations(adata, groupby, num_categories)
+
+    unique_var_names = list(dict.fromkeys(var_names))
+    indices, obs_keys, is_obs = _find_features(
+        adata, unique_var_names, use_raw=use_raw, gene_symbols=gene_symbols
+    )
+    matrix = _feature_matrix(adata, indices, use_raw=use_raw, layer=layer)
     if obs_keys:
         matrix = _add_obs_columns(
             matrix, adata.obs[obs_keys].to_numpy(dtype=np.float64), is_obs
