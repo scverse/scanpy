@@ -125,7 +125,7 @@ def _select_features(
     else:
         matrix = matrix[:, indices]
     if not isinstance(matrix, CSBase | DaskArray):
-        matrix = np.asarray(matrix)  # e.g. jax arrays
+        matrix = np.asarray(matrix)
     if obs_keys:
         obs = adata.obs[obs_keys].to_numpy(np.float64, na_value=np.nan)
         order = pd.Index([*features, *obs_keys]).get_indexer(names)
@@ -310,7 +310,7 @@ class BasePlot:
 
     @property
     def obs_tidy(self) -> pd.DataFrame:
-        """Cell-level plotting data, materialized lazily for plots that need it."""
+        """Cell-level plotting data, built only when needed."""
         if self._obs_tidy is None:
             data = self._plot_data
             if isinstance(data, CSBase):
@@ -330,7 +330,6 @@ class BasePlot:
         self._obs_tidy = value
 
     def _aggregate(self, func: AggType, *, data=None) -> pd.DataFrame:
-        """Aggregate the plotting data per group."""
         data = self._plot_data if data is None else data
         is_table = isinstance(data, pd.DataFrame)
         if is_table or (
@@ -341,7 +340,7 @@ class BasePlot:
             result = grouped.agg(func)
             values = (result.astype(np.float64) if is_table else result).to_numpy()
         else:
-            with np.errstate(divide="ignore", invalid="ignore"):  # empty categories
+            with np.errstate(divide="ignore", invalid="ignore"):
                 values = _aggregate(data, by=self._groupby_obs, func=func)[func]
         if isinstance(values, DaskArray):
             values = values.compute()
@@ -537,7 +536,7 @@ class BasePlot:
 
         _sort = sort is not None
         _ascending = sort == "ascending"
-        # honor `obs_tidy` if it was materialized (and maybe replaced) by the user
+        # a user may have replaced `obs_tidy`
         groups = (
             pd.Series(self._groupby_obs)
             if self._obs_tidy is None

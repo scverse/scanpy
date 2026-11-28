@@ -407,7 +407,6 @@ _VALUES = np.array(
     [[0, 1, 3], [2, 0, 4], [0, 5, 0], [6, 0, 2], [1, 1, 1], [0, 0, 9]],
     dtype=np.float32,
 )
-# `g1` is entirely NaN in group `b`
 _NAN_VALUES = _VALUES.copy()
 _NAN_VALUES[[0, 2, 3], [0, 1, 1]] = np.nan
 
@@ -470,7 +469,7 @@ def test_group_plots_match_dense_reference(
     np.testing.assert_allclose(matrix.values_df, mean)
     assert dot.dot_color_df.columns.tolist() == var_names
     assert dot._obs_tidy is None
-    if keeps_type:  # sparse stays sparse and dask stays lazy
+    if keeps_type:
         for kind in (CSBase, DaskArray):
             assert isinstance(dot._plot_data, kind) == isinstance(adata.X, kind)
 
@@ -485,7 +484,6 @@ def test_group_plots_match_dense_reference(
         (["g2", "g0"], "score", {}),
         (["g2", "g0"], ["cell", "group"], {}),
         (["g2", "g0"], ["group", "cell"], {}),
-        # `obs` columns plotted next to genes
         (["score", "g0"], "group", {"layer": "double"}),
         (["score", "g0"], "group", {"use_raw": True}),
         (["S2", "score"], "group", {"gene_symbols": "symbol"}),
@@ -498,7 +496,7 @@ def test_matrixplot_data_selection(
     adata = _grouped_adata(sparse.csr_matrix(_VALUES))  # noqa: TID251
     adata.layers["double"] = adata.X * 2
     adata.raw = adata.copy()
-    adata.X = adata.X * 3  # differs from `raw`
+    adata.X = adata.X * 3
 
     categories, tidy = _prepare_dataframe(adata, var_names, groupby, **kwargs)
     plot = sc.pl.matrixplot(adata, var_names, groupby, return_fig=True, **kwargs)
@@ -541,7 +539,6 @@ def test_dotplot_leaves_out_missing_values(
         mean_only_expressed=mean_only_expressed,
         return_fig=True,
     )
-    # a missing value counts neither as expressed nor as a cell
     np.testing.assert_allclose(plot.dot_size_df["n"], [1, 1, 1])
     np.testing.assert_allclose(plot.dot_color_df["n"], [1, 1, 1])
     plot.make_figure()
@@ -559,11 +556,9 @@ def test_unobserved_category_and_replaced_obs_tidy() -> None:
     adata = _grouped_adata(sparse.csr_matrix(_VALUES))  # noqa: TID251
     adata.obs["group"] = adata.obs["group"].cat.add_categories("d")
     plot = sc.pl.dotplot(adata, adata.var_names, "group", return_fig=True)
-    # an empty category used to raise a `KeyError`
     assert plot.dot_color_df.loc["d"].isna().all()
     plot.make_figure()
 
-    # totals follow a replaced `obs_tidy`
     plot.obs_tidy = plot.obs_tidy.iloc[:3]
     plot.add_totals()
     assert plot.plot_group_extra["counts_df"].to_dict() == dict(a=2, b=1, c=0, d=0)

@@ -38,11 +38,9 @@ if TYPE_CHECKING:
 
 
 def _zero_unexpressed(data, expressed):
-    """Set values that are not expressed to 0, keeping the type of `data`."""
     if isinstance(data, CSBase):
         return data.multiply(expressed)
     if isinstance(data, pd.DataFrame):
-        # nullable booleans can't hold 0, and `where` can't use missing conditions
         return data.astype(np.float64).where(expressed.fillna(value=False), 0)
     return np.where(expressed, data, 0)
 
@@ -243,7 +241,6 @@ class DotPlot(BasePlot):
         Refactored to helper to satisfy complexity checks.
         """
         with warnings.catch_warnings():
-            # scipy warns for negative cutoffs, which are valid here
             warnings.simplefilter("ignore", SparseEfficiencyWarning)
             expressed = self._plot_data > self.expression_cutoff
 
