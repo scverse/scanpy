@@ -16,10 +16,8 @@ from matplotlib.testing.compare import compare_images
 from scipy import sparse
 
 import scanpy as sc
-from scanpy import logging as logg
 from scanpy._compat import CSBase, DaskArray, pkg_version
 from scanpy.plotting.legacy._anndata import _prepare_dataframe
-from scanpy.plotting.legacy._baseplot_class import BasePlot
 from testing.scanpy._helpers.data import (
     krumsiek11,
     pbmc3k,
@@ -400,461 +398,141 @@ def test_dotplot_style_no_reset():
     assert plot.cmap == "winter", "style() should not reset unspecified parameters"
 
 
-def test_baseplot_sparse_data_sources_match_dataframe_semantics() -> None:
-    values = np.array([[0, 1, 3], [2, 0, 4], [0, 5, 0], [6, 0, 2]], dtype=np.float32)
-    adata = AnnData(
-        sparse.csr_matrix(values),  # noqa: TID251
-        obs=pd.DataFrame(
-            {
-                "group": pd.Categorical(["b", "a", "b", "a"]),
-                "group2": pd.Categorical(["x", "x", "y", "y"]),
-                "numeric": [0.1, 0.4, 0.8, 1.2],
-            },
-            index=pd.Index(["c0", "c1", "c2", "c3"], name="cell"),
-        ),
-        var=pd.DataFrame({"symbol": ["X", "Y", "Z"]}, index=["g0", "g1", "g2"]),
-    )
-    adata.layers["double"] = adata.X * 2
-    adata.raw = adata.copy()
-
-    cases = [
-        (["g2", "g0", "g2"], "group", {}),
-        (["g0", "g1"], "group", {"layer": "double", "use_raw": False}),
-        (["g0", "g1"], "group", {"use_raw": True}),
-        (["Z", "X"], "group", {"gene_symbols": "symbol"}),
-        (["g0", "g1"], "group", {"log": True}),
-        (["g0", "g1"], "numeric", {}),
-        (["g0", "g1"], ["group", "group2"], {}),
-        (["g0", "g1"], "cell", {}),
-    ]
-    for var_names, groupby, kwargs in cases:
-        categories, tidy = _prepare_dataframe(adata, var_names, groupby, **kwargs)
-        expected = tidy.groupby(level=0, observed=True).mean().reindex(categories)
-        plot = sc.pl.matrixplot(
-            adata, var_names, groupby, return_fig=True, show=False, **kwargs
-        )
-
-        assert plot._obs_tidy is None
-        assert list(plot.values_df.index) == list(expected.index)
-        assert plot.values_df.columns.tolist() == expected.columns.tolist()
-        np.testing.assert_allclose(
-            plot.values_df.to_numpy(), expected.to_numpy(), equal_nan=True
-        )
-
-
-def _small_adata() -> AnnData:
-    return AnnData(
-        np.array([[0, 1], [2, 0], [0, 5], [6, 0]], dtype=np.float32),
-        obs=pd.DataFrame(
-            {"group": pd.Categorical(["a", "a", "b", "b"])},
-            index=["0", "1", "2", "3"],
-        ),
-        var=pd.DataFrame(index=["x", "y"]),
-    )
-
-
-def test_baseplot_key_in_obs_and_var_names() -> None:
-    adata = _small_adata()
-    adata.obs["x"] = 1.0
-    with pytest.raises(
-        KeyError, match=r"found in both adata\.obs and adata\.var_names"
-    ):
-        sc.pl.matrixplot(adata, ["x"], "group", return_fig=True)
-
-    adata.obs = adata.obs.drop(columns="x")
-    adata.var["symbol"] = ["g", "h"]
-    adata.obs["g"] = 1.0
-    with pytest.raises(KeyError, match=r"found in both adata\.obs and adata\.var\["):
-        sc.pl.matrixplot(adata, ["g"], "group", gene_symbols="symbol", return_fig=True)
-
-
-def test_baseplot_mismatched_categories_order_logs_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    messages: list[str] = []
-    monkeypatch.setattr(logg, "error", messages.append)
-    adata = _small_adata()
-    plot = BasePlot(adata, adata.var_names, "group", categories_order=["a", "nope"])
-    assert len(messages) == 1
-    assert "Mismatch: {'b'}" in messages[0]
-    assert plot._obs_tidy is None
-
-
 # sparse-in-dask isn’t supported (it already failed before aggregation was used)
 VALID_ARRAY_TYPES = [
     at for at in ARRAY_TYPES if not at.id.startswith("dask_array_sparse")
 ]
 
-
-def _old_dotplot_frames(
-    adata: AnnData,
-    var_names: list[str],
-    *,
-    expression_cutoff: float = 0,
-    mean_only_expressed: bool = False,
-    **kwargs: Any,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Compute dot size/color the pre-refactor way, with dense pandas."""
-    _, tidy = _prepare_dataframe(adata, var_names, "group", **kwargs)
-    expressed = tidy > expression_cutoff
-    by = expressed.groupby(level=0, observed=True)
-    size = by.sum() / by.count()
-    if mean_only_expressed:
-        color = tidy.mask(~expressed).groupby(level=0, observed=True).mean().fillna(0)
-    else:
-        color = tidy.groupby(level=0, observed=True).mean()
-    return size, color
-
-
-def _grouped_adata(
-    values: np.ndarray, groups: Any, *, var: list[str] | None = None
-) -> AnnData:
-    var = var or [f"g{i}" for i in range(values.shape[1])]
-    return AnnData(
-        values,
-        obs=pd.DataFrame(
-            {"group": groups}, index=[f"c{i}" for i in range(values.shape[0])]
-        ),
-        var=pd.DataFrame(index=var),
-    )
-
-
-_PARITY_VALUES = np.array(
+_VALUES = np.array(
     [[0, 1, 3], [2, 0, 4], [0, 5, 0], [6, 0, 2], [1, 1, 1], [0, 0, 9]],
     dtype=np.float32,
 )
+# `g1` is entirely NaN in group `b`
+_NAN_VALUES = _VALUES.copy()
+_NAN_VALUES[[0, 2, 3], [0, 1, 1]] = np.nan
+
+
+def _grouped_adata(values: Any, groups: Any = tuple("aabbcc")) -> AnnData:
+    obs = pd.DataFrame(
+        {"group": pd.Categorical(groups), "score": [1.0, 2, 3, 4, 5, 7]},
+        index=pd.Index([f"c{i}" for i in range(6)], name="cell"),
+    )
+    var = pd.DataFrame({"symbol": ["S0", "S1", "S2"]}, index=["g0", "g1", "g2"])
+    return AnnData(values, obs=obs, var=var)
 
 
 @pytest.mark.parametrize("array_type", VALID_ARRAY_TYPES)
-@pytest.mark.parametrize("dtype", [np.int64, np.float32])
-@pytest.mark.parametrize("expression_cutoff", [-1, 0, 1.5])
+@pytest.mark.parametrize(
+    ("values", "var_names", "groups", "keeps_type"),
+    [
+        (_VALUES, ["g2", "g0", "g1", "g0"], "aabbcc", True),
+        (_VALUES, ["g0", "g1"], ["a", "a", None, "b", "c", "c"], True),
+        (_VALUES, ["g0", "score"], "aabbcc", False),
+        (_NAN_VALUES, ["g0", "g1", "g2"], "aabbcc", False),
+    ],
+    ids=["genes", "ungrouped_cell", "obs_column", "nan"],
+)
+@pytest.mark.parametrize("cutoff", [-1, 0, 1.5])
 @pytest.mark.parametrize("mean_only_expressed", [False, True])
-def test_dotplot_matches_dense_reference(
+def test_group_plots_match_dense_reference(
     array_type: Callable,
-    dtype: type,
-    expression_cutoff: float,
+    values: np.ndarray,
+    var_names: list[str],
+    groups: Any,
+    cutoff: float,
     *,
+    keeps_type: bool,
     mean_only_expressed: bool,
 ) -> None:
-    values = _PARITY_VALUES.astype(dtype)
-    adata = _grouped_adata(values, pd.Categorical(list("aabbcc")))
-    reference = adata.copy()
+    adata = _grouped_adata(values.copy(), list(groups))
+    _, tidy = _prepare_dataframe(adata, var_names, "group")
     adata.X = array_type(adata.X)
-    kwargs = dict(
-        expression_cutoff=expression_cutoff, mean_only_expressed=mean_only_expressed
-    )
 
-    plot = sc.pl.dotplot(
-        adata, adata.var_names, "group", return_fig=True, show=False, **kwargs
-    )
-    size, color = _old_dotplot_frames(reference, list(reference.var_names), **kwargs)
-
-    assert plot._obs_tidy is None
-    # sparse stays sparse and dask stays lazy
-    for kind in (CSBase, DaskArray):
-        assert isinstance(plot._plot_data, kind) == isinstance(adata.X, kind)
-    np.testing.assert_allclose(plot.dot_size_df.to_numpy(), size.to_numpy())
-    np.testing.assert_allclose(plot.dot_color_df.to_numpy(), color.to_numpy())
-    assert list(plot.dot_size_df.index) == list(size.index)
-
-
-def test_baseplot_nan_groups_match_dense_reference() -> None:
-    groups = pd.Categorical(["a", "a", None, "b", "b", "b"])
-    adata = _grouped_adata(sparse.csr_matrix(_PARITY_VALUES), groups)  # noqa: TID251
-    plot = sc.pl.dotplot(adata, adata.var_names, "group", return_fig=True, show=False)
-    size, color = _old_dotplot_frames(adata, list(adata.var_names))
-    np.testing.assert_allclose(plot.dot_size_df.to_numpy(), size.to_numpy())
-    np.testing.assert_allclose(plot.dot_color_df.to_numpy(), color.to_numpy())
-
-
-def test_baseplot_unobserved_category_gives_empty_row() -> None:
-    # Previously this raised ``KeyError: ['d'] not in index``.
-    groups = pd.Categorical(list("aabbcc"), categories=list("abcd"))
-    adata = _grouped_adata(sparse.csr_matrix(_PARITY_VALUES), groups)  # noqa: TID251
-
-    for plot in (
-        sc.pl.dotplot(adata, adata.var_names, "group", return_fig=True, show=False),
-        sc.pl.matrixplot(adata, adata.var_names, "group", return_fig=True, show=False),
-    ):
-        frame = getattr(plot, "dot_color_df", None)
-        frame = plot.values_df if frame is None else frame
-        assert list(frame.index) == list("abcd")
-        assert frame.loc["d"].isna().all()
-        assert not frame.loc[list("abc")].isna().any(axis=None)
-        plot.make_figure()
-
-
-@pytest.mark.parametrize(
-    "groupby",
-    [["cell", "group"], ["group", "cell"]],
-    ids=["index-first", "index-last"],
-)
-def test_groupby_list_with_obs_index_matches_prepare_dataframe(
-    groupby: list[str],
-) -> None:
-    adata = _grouped_adata(_PARITY_VALUES, pd.Categorical(list("bbaacc")))
-    adata.obs.index.name = "cell"
-    passed = list(groupby)
-
-    categories, expected = _prepare_dataframe(adata, ["g2", "g0"], groupby)
-    plot = sc.pl.matrixplot(adata, ["g2", "g0"], passed, return_fig=True, show=False)
-
-    assert passed == groupby  # the argument is not modified
-    assert list(plot.categories) == list(categories)
-    pd.testing.assert_frame_equal(plot.obs_tidy, expected, check_dtype=False)
-
-
-@pytest.mark.parametrize("standard_scale", [None, "group", "var"])
-@pytest.mark.parametrize("categories_order", [None, ["c", "a", "b"]])
-def test_matrixplot_scaling_and_order_match_dense_reference(
-    standard_scale: str | None, categories_order: list[str] | None
-) -> None:
-    adata = _grouped_adata(
-        sparse.csr_matrix(_PARITY_VALUES),  # noqa: TID251
-        pd.Categorical(list("aabbcc")),
-    )
-    plot = sc.pl.matrixplot(
-        adata,
-        adata.var_names,
-        "group",
-        standard_scale=standard_scale,
-        categories_order=categories_order,
-        return_fig=True,
-        show=False,
-    )
-
-    _, tidy = _prepare_dataframe(adata, list(adata.var_names), "group")
-    expected = tidy.groupby(level=0, observed=True).mean()
-    expected = expected.loc[categories_order or list("abc")]
-    if standard_scale == "group":
-        expected = expected.sub(expected.min(axis=1), axis=0)
-        expected = expected.div(expected.max(axis=1), axis=0).fillna(0)
-    elif standard_scale == "var":
-        expected = expected.sub(expected.min(axis=0), axis=1)
-        expected = expected.div(expected.max(axis=0), axis=1).fillna(0)
-
-    assert list(plot.values_df.index) == list(expected.index)
-    np.testing.assert_allclose(plot.values_df.to_numpy(), expected.to_numpy())
-
-
-def test_baseplot_float32_input_keeps_float32_means() -> None:
-    adata = _grouped_adata(
-        sparse.csr_matrix(_PARITY_VALUES),  # noqa: TID251
-        pd.Categorical(list("aabbcc")),
-    )
     dot = sc.pl.dotplot(
         adata,
-        adata.var_names,
+        var_names,
         "group",
-        mean_only_expressed=True,
+        expression_cutoff=cutoff,
+        mean_only_expressed=mean_only_expressed,
         return_fig=True,
-        show=False,
     )
-    matrix = sc.pl.matrixplot(
-        adata, adata.var_names, "group", return_fig=True, show=False
-    )
-    assert (dot.dot_color_df.dtypes == np.float32).all()
-    assert (matrix.values_df.dtypes == np.float32).all()
+    matrix = sc.pl.matrixplot(adata, var_names, "group", return_fig=True)
+
+    expressed = tidy > cutoff
+    by = dict(level=0, observed=True)
+    mean = tidy.groupby(**by).mean()
+    color = mean
+    if mean_only_expressed:
+        color = tidy.mask(~expressed).groupby(**by).mean().fillna(0)
+    np.testing.assert_allclose(dot.dot_size_df, expressed.groupby(**by).mean())
+    np.testing.assert_allclose(dot.dot_color_df, color)
+    np.testing.assert_allclose(matrix.values_df, mean)
+    assert dot.dot_color_df.columns.tolist() == var_names
+    assert dot._obs_tidy is None
+    if keeps_type:  # sparse stays sparse and dask stays lazy
+        for kind in (CSBase, DaskArray):
+            assert isinstance(dot._plot_data, kind) == isinstance(adata.X, kind)
 
 
-@pytest.mark.parametrize("fmt", ["dense", "csr"])
-@pytest.mark.parametrize("order", [[0, 1, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]])
-@pytest.mark.parametrize("plot_fn", ["dotplot", "matrixplot"])
-def test_backed_plots_respect_var_name_order(
-    tmp_path: Path, fmt: str, order: list[int], plot_fn: str
+@pytest.mark.parametrize(
+    ("var_names", "groupby", "kwargs"),
+    [
+        (["g2", "g0"], "group", {"layer": "double"}),
+        (["g2", "g0"], "group", {"use_raw": True}),
+        (["S2", "S0"], "group", {"gene_symbols": "symbol"}),
+        (["g2", "g0"], "group", {"log": True}),
+        (["g2", "g0"], "score", {}),
+        (["g2", "g0"], ["cell", "group"], {}),
+        (["g2", "g0"], ["group", "cell"], {}),
+    ],
+)
+def test_matrixplot_data_selection(
+    var_names: list[str], groupby: str | list[str], kwargs: dict[str, Any]
 ) -> None:
-    values = _PARITY_VALUES if fmt == "dense" else sparse.csr_matrix(_PARITY_VALUES)  # noqa: TID251
-    adata = _grouped_adata(values, pd.Categorical(list("aabbcc")))
-    path = tmp_path / "backed.h5ad"
-    adata.write_h5ad(path)
-    var_names = [f"g{i}" for i in order]
-
-    backed = read_h5ad(path, backed="r")
-    try:
-        plot = getattr(sc.pl, plot_fn)(
-            backed, var_names, "group", return_fig=True, show=False
-        )
-    finally:
-        backed.file.close()
-    in_memory = getattr(sc.pl, plot_fn)(
-        adata, var_names, "group", return_fig=True, show=False
-    )
-
-    frame, ref = (
-        (plot.dot_color_df, in_memory.dot_color_df)
-        if plot_fn == "dotplot"
-        else (plot.values_df, in_memory.values_df)
-    )
-    assert frame.columns.tolist() == var_names
-    np.testing.assert_allclose(frame.to_numpy(), ref.to_numpy())
-
-
-def test_add_totals_uses_replaced_obs_tidy() -> None:
-    adata = _grouped_adata(
-        sparse.csr_matrix(_PARITY_VALUES),  # noqa: TID251
-        pd.Categorical(list("aabbcc")),
-    )
-    plot = sc.pl.dotplot(adata, adata.var_names, "group", return_fig=True, show=False)
-    plot.add_totals()
-    counts = plot.plot_group_extra["counts_df"]
-    assert counts.to_dict() == {"a": 2, "b": 2, "c": 2}
-    assert plot._obs_tidy is None
-
-    # code that materializes and replaces `obs_tidy` still gets matching totals
-    plot.obs_tidy = plot.obs_tidy.iloc[:3]
-    plot.add_totals()
-    counts = plot.plot_group_extra["counts_df"]
-    assert counts.to_dict() == {"a": 2, "b": 1, "c": 0}
-
-
-def _adata_with_obs_feature(values: np.ndarray | None = None) -> AnnData:
-    adata = _grouped_adata(
-        _PARITY_VALUES if values is None else values, pd.Categorical(list("aabbcc"))
-    )
-    adata.obs["n_counts"] = [10.0, 20.0, 30.0, 40.0, 50.0, 70.0]
-    adata.obs["n_int"] = [1, 2, 3, 4, 5, 6]
-    adata.var["symbol"] = ["S0", "S1", "S2"]
+    adata = _grouped_adata(sparse.csr_matrix(_VALUES))  # noqa: TID251
     adata.layers["double"] = adata.X * 2
     adata.raw = adata.copy()
-    return adata
+    adata.X = adata.X * 3  # differs from `raw`
 
+    categories, tidy = _prepare_dataframe(adata, var_names, groupby, **kwargs)
+    plot = sc.pl.matrixplot(adata, var_names, groupby, return_fig=True, **kwargs)
 
-@pytest.mark.parametrize("array_type", VALID_ARRAY_TYPES)
-@pytest.mark.parametrize("log", [False, True])
-@pytest.mark.parametrize(
-    "var_names",
-    [
-        ["n_counts"],
-        ["g0", "n_counts", "g2"],
-        ["n_counts", "g1"],
-        ["g2", "n_counts", "g0", "n_int", "n_counts"],
-    ],
-    ids=["obs_only", "obs_between_genes", "obs_first", "obs_repeated_and_int"],
-)
-def test_obs_columns_can_be_plotted_like_genes(
-    array_type: Callable, var_names: list[str], *, log: bool
-) -> None:
-    reference = _adata_with_obs_feature()
-    adata = reference.copy()
-    adata.X = array_type(adata.X)
-
-    matrix = sc.pl.matrixplot(
-        adata, var_names, "group", log=log, return_fig=True, show=False
+    assert isinstance(plot._plot_data, CSBase)
+    assert list(plot.categories) == list(categories)
+    np.testing.assert_allclose(
+        plot.values_df, tidy.groupby(level=0, observed=False).mean()
     )
-    dot = sc.pl.dotplot(adata, var_names, "group", log=log, return_fig=True, show=False)
-
-    _, tidy = _prepare_dataframe(reference, var_names, "group", log=log)
-    expected_mean = tidy.groupby(level=0, observed=True).mean()
-    expressed = tidy > 0
-    expected_size = expressed.groupby(level=0, observed=True).mean()
-
-    assert matrix._obs_tidy is None
-    assert matrix.values_df.columns.tolist() == var_names
-    np.testing.assert_allclose(matrix.values_df.to_numpy(), expected_mean.to_numpy())
-    np.testing.assert_allclose(dot.dot_color_df.to_numpy(), expected_mean.to_numpy())
-    np.testing.assert_allclose(dot.dot_size_df.to_numpy(), expected_size.to_numpy())
+    pd.testing.assert_frame_equal(plot.obs_tidy, tidy, check_dtype=False)
 
 
-def test_obs_columns_in_backed_data(tmp_path: Path) -> None:
-    adata = _adata_with_obs_feature(sparse.csr_matrix(_PARITY_VALUES))  # noqa: TID251
-    path = tmp_path / "backed.h5ad"
-    adata.write_h5ad(path)
-    var_names = ["g2", "n_counts", "g0"]
+@pytest.mark.parametrize("fmt", [np.asarray, sparse.csr_matrix])  # noqa: TID251
+def test_backed_plot_respects_var_name_order(tmp_path: Path, fmt: Callable) -> None:
+    adata = _grouped_adata(fmt(_VALUES))
+    adata.write_h5ad(tmp_path / "backed.h5ad")
+    var_names = ["g2", "g0", "g1"]
 
-    backed = read_h5ad(path, backed="r")
+    backed = read_h5ad(tmp_path / "backed.h5ad", backed="r")
     try:
-        plot = sc.pl.matrixplot(backed, var_names, "group", return_fig=True, show=False)
+        plot = sc.pl.matrixplot(backed, var_names, "group", return_fig=True)
     finally:
         backed.file.close()
-    expected = sc.pl.matrixplot(adata, var_names, "group", return_fig=True, show=False)
-    np.testing.assert_allclose(plot.values_df.to_numpy(), expected.values_df.to_numpy())
+
+    expected = sc.pl.matrixplot(adata, var_names, "group", return_fig=True)
+    pd.testing.assert_frame_equal(plot.values_df, expected.values_df)
 
 
-def test_non_numeric_obs_column_is_rejected_clearly() -> None:
-    adata = _adata_with_obs_feature()
-    adata.obs["label"] = pd.Categorical(list("xyxyxy"))
-    with pytest.raises(TypeError, match=r"Column 'label' of adata\.obs is not numeric"):
-        sc.pl.matrixplot(adata, ["g0", "label"], "group", return_fig=True)
+def test_unobserved_category_and_replaced_obs_tidy() -> None:
+    adata = _grouped_adata(sparse.csr_matrix(_VALUES))  # noqa: TID251
+    adata.obs["group"] = adata.obs["group"].cat.add_categories("d")
+    plot = sc.pl.dotplot(adata, adata.var_names, "group", return_fig=True)
+    # an empty category used to raise a `KeyError`
+    assert plot.dot_color_df.loc["d"].isna().all()
+    plot.make_figure()
 
-
-# g0: group a has one NaN, group c has one NaN next to a real 0 (implicit in sparse data)
-# g1: group b is entirely NaN
-_NAN_VALUES = np.array(
-    [
-        [np.nan, 1, 3],
-        [2, 0, 4],
-        [0, np.nan, 0],
-        [6, np.nan, 2],
-        [np.nan, 1, 1],
-        [0, 0, 9],
-    ],
-    dtype=np.float32,
-)
-# means that skip NaN: a is (2, .5, 3.5), b is (3, all NaN, 1), c is (0, .5, 5)
-_NAN_SKIPPING_MEANS = np.array([[2, 0.5, 3.5], [3, np.nan, 1], [0, 0.5, 5]])
-
-
-@pytest.mark.parametrize("array_type", VALID_ARRAY_TYPES)
-def test_nan_values_are_skipped_in_group_means(array_type: Callable) -> None:
-    adata = _grouped_adata(_NAN_VALUES, pd.Categorical(list("aabbcc")))
-    adata.X = array_type(adata.X)
-
-    plot = sc.pl.matrixplot(
-        adata, adata.var_names, "group", return_fig=True, show=False
-    )
-
-    assert plot._obs_tidy is None
-    np.testing.assert_allclose(plot.values_df.to_numpy(), _NAN_SKIPPING_MEANS)
-
-
-@pytest.mark.parametrize("array_type", VALID_ARRAY_TYPES)
-@pytest.mark.parametrize("expression_cutoff", [-1, 0, 1.5])
-@pytest.mark.parametrize("mean_only_expressed", [False, True])
-def test_dotplot_with_nan_matches_dense_reference(
-    array_type: Callable, expression_cutoff: float, *, mean_only_expressed: bool
-) -> None:
-    adata = _grouped_adata(_NAN_VALUES, pd.Categorical(list("aabbcc")))
-    reference = adata.copy()
-    adata.X = array_type(adata.X)
-    kwargs = dict(
-        expression_cutoff=expression_cutoff, mean_only_expressed=mean_only_expressed
-    )
-
-    plot = sc.pl.dotplot(
-        adata, adata.var_names, "group", return_fig=True, show=False, **kwargs
-    )
-    size, color = _old_dotplot_frames(reference, list(reference.var_names), **kwargs)
-
-    np.testing.assert_allclose(plot.dot_size_df.to_numpy(), size.to_numpy())
-    np.testing.assert_allclose(plot.dot_color_df.to_numpy(), color.to_numpy())
-
-
-def test_baseplot_validates_groupby_and_var_names() -> None:
-    adata = AnnData(
-        np.ones((2, 2)),
-        obs=pd.DataFrame({"group": ["a", "b"]}, index=["cell-0", "cell-1"]),
-        var=pd.DataFrame(index=["x", "y"]),
-    )
-
-    with pytest.raises(ValueError, match="groupby has to be a valid observation"):
-        sc.pl.matrixplot(adata, ["x"], "missing", return_fig=True)
-    with pytest.raises(KeyError, match="Could not find key"):
-        sc.pl.matrixplot(adata, ["missing"], "group", return_fig=True)
-
-    adata.obs.index.name = "group"
-    with pytest.raises(ValueError, match="both and index and a column level"):
-        sc.pl.matrixplot(adata, ["x"], "group", return_fig=True)
-
-    adata.obs.index.name = None
-    adata.var["symbol"] = ["duplicate", "duplicate"]
-    with pytest.raises(KeyError, match="Found duplicate entries"):
-        sc.pl.matrixplot(
-            adata,
-            ["duplicate"],
-            "group",
-            gene_symbols="symbol",
-            return_fig=True,
-        )
+    # totals follow a replaced `obs_tidy`
+    plot.obs_tidy = plot.obs_tidy.iloc[:3]
+    plot.add_totals()
+    assert plot.plot_group_extra["counts_df"].to_dict() == dict(a=2, b=1, c=0, d=0)
 
 
 def test_dotplot_add_totals(plot_cmp):

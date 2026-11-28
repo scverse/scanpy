@@ -9,20 +9,19 @@ import numpy as np
 import pandas as pd
 from matplotlib import colormaps, gridspec
 from matplotlib import pyplot as plt
-from pandas.api.types import is_numeric_dtype
-from scipy import sparse
 
 from ... import logging as logg
 from ..._compat import CSBase, DaskArray, set_module, warn
 from ..._settings import Default
 from ..._utils import check_use_raw, sanitize_anndata
-from ...get._aggregated import _aggregate, _group_counts
+from ...get._aggregated import _aggregate
 from ._anndata import (
     VarGroups,
-    _check_groupby,
     _groupby_categorical,
+    _obs_df_with_groupby,
     _plot_dendrogram,
     _plot_var_groups_brackets,
+    _prepare_dataframe,
     _reorder_categories_after_dendrogram,
 )
 from ._utils import check_colornorm, make_grid_spec
@@ -69,165 +68,46 @@ return_fig
 
 
 def _contains_nan(data) -> bool:
-    if not np.issubdtype(data.dtype, np.floating):
-        return False
-    if isinstance(data, DaskArray):
-        import dask.array as da
-
-        return bool(da.isnan(data).any().compute())
-    return bool(np.isnan(data.data if isinstance(data, CSBase) else data).any())
+    values = data.data if isinstance(data, CSBase) else data
+    found = np.isnan(values).any()
+    return bool(found.compute() if isinstance(values, DaskArray) else found)
 
 
-def _fill_nan(data, value: float = 0):
-    """Replace NaN by `value` (sparse data stays sparse, dask data lazy)."""
-    if not _contains_nan(data):
-        return data
-    if isinstance(data, DaskArray):
-        import dask.array as da
-
-        return da.where(da.isnan(data), value, data)
-    if isinstance(data, CSBase):
-        filled = data.copy()
-        filled.data = np.where(np.isnan(data.data), value, data.data)
-        return filled
-    return np.where(np.isnan(data), value, data)
-
-
-def _nan_skipping_mean(data, by: pd.Categorical):
-    """Mean per group over the non-NaN values, like ``groupby(...).mean()`` in pandas.
-
-    Groups without any non-NaN value for a feature give NaN.
-    Sparse data stays sparse and dask data lazy.
-    """
-    if isinstance(data, DaskArray):
-        import dask.array as da
-
-        xp, missing = da, da.isnan(data).astype(data.dtype)
-    elif isinstance(data, CSBase):
-        xp, missing = np, data.copy()
-        missing.data = np.isnan(data.data).astype(data.dtype)
-    else:
-        xp, missing = np, np.isnan(data).astype(data.dtype)
-    total = _aggregate(_fill_nan(data), by=by, func="sum")["sum"]
-    n_missing = _aggregate(missing, by=by, func="sum")["sum"]
-    n_observed = _group_counts(by, None)[:, None] - n_missing
-    # a NaN denominator gives NaN without the warning that dividing 0 by 0 would
-    return total / xp.where(n_observed > 0, n_observed, np.nan)
-
-
-def _add_obs_columns(matrix, obs_values: np.ndarray, is_obs: Sequence[bool]):
-    """Merge the selected `obs` columns into the selected feature columns.
-
-    Keeps sparse data sparse and dask data lazy; `is_obs` gives, for each
-    requested name in order, whether it comes from `obs_values` or `matrix`.
-    """
-    if matrix is None:  # only `obs` columns were requested
-        return obs_values
-    n_matrix_cols = matrix.shape[1]
-    positions, n_from_matrix, n_from_obs = [], 0, 0
-    for from_obs in is_obs:
-        if from_obs:
-            positions.append(n_matrix_cols + n_from_obs)
-            n_from_obs += 1
-        else:
-            positions.append(n_from_matrix)
-            n_from_matrix += 1
-    if isinstance(matrix, DaskArray):
-        import dask.array as da
-
-        obs_values = da.from_array(
-            obs_values, chunks=(matrix.chunks[0], obs_values.shape[1])
-        )
-        merged = da.concatenate([matrix, obs_values], axis=1)
-    elif isinstance(matrix, CSBase):
-        merged = sparse.hstack(
-            [matrix, sparse.csr_array(obs_values)],  # noqa: TID251
-            format="csr",
-        )
-    else:
-        merged = np.hstack([np.asarray(matrix), obs_values])
-    return merged[:, positions]
-
-
-def _group_observations(
-    adata: AnnData, groupby: str | Sequence[str] | None, num_categories: int
-) -> pd.Series:
-    """Make the categorical to group by, reading only `adata.obs`."""
-    keys = [groupby] if isinstance(groupby, str) else list(groupby or [])
-    index_key = _check_groupby(adata, keys)
-    if index_key is not None:
-        # like `_prepare_dataframe`, the key referring to the index comes last
-        keys.remove(index_key)
-    grouping = adata.obs[keys].copy()
-    if index_key is not None:
-        grouping[index_key] = adata.obs.index
-        keys.append(index_key)
-    return _groupby_categorical(grouping, keys or None, num_categories)
-
-
-def _find_features(
+def _select_features(
     adata: AnnData,
     names: Sequence[str],
     *,
     use_raw: bool,
+    log: bool,
+    layer: str | None,
     gene_symbols: str | None,
-) -> tuple[list[int], list[str], list[bool]]:
-    """Look up each name in `adata.obs` and `var`.
-
-    Returns the positions in `var` of the names that are features, the names that are
-    (numeric) `obs` columns, and for each name in order whether it is an `obs` column.
-    """
-    var = adata.raw.var if use_raw else adata.var
-    lookup = pd.Index(var[gene_symbols]) if gene_symbols is not None else var.index
-    source = f"adata.var[{gene_symbols!r}]" if gene_symbols else "adata.var_names"
-    indices: list[int] = []
-    obs_keys: list[str] = []
-    is_obs: list[bool] = []
-    for name in names:
-        in_obs, in_var = name in adata.obs.columns, name in lookup
-        if in_obs and in_var:
-            msg = f"The key {name!r} is found in both adata.obs and {source}."
-            raise KeyError(msg)
-        if in_obs:
-            if not is_numeric_dtype(adata.obs[name]):
-                msg = f"Column {name!r} of adata.obs is not numeric, so it can’t be plotted."
-                raise TypeError(msg)
-            obs_keys.append(name)
-            is_obs.append(True)
-            continue
-        if not in_var:
-            msg = (
-                f"Could not find key {name!r} in columns of `adata.obs` or in {source}."
-            )
-            raise KeyError(msg)
-        location = lookup.get_loc(name)
-        if not isinstance(location, int | np.integer):
-            msg = f"Found duplicate entries for {name!r} in {source}."
-            raise KeyError(msg)
-        indices.append(int(location))
-        is_obs.append(False)
-    return indices, obs_keys, is_obs
-
-
-def _feature_matrix(
-    adata: AnnData, indices: list[int], *, use_raw: bool, layer: str | None
 ):
-    """Select the feature columns at `indices`, or `None` if there are none."""
-    if layer is not None:
-        matrix = adata.layers[layer]
-    elif use_raw:
-        matrix = adata.raw.X
-    else:
-        matrix = adata.X
-
-    if not indices:
+    """Select `names` as an array, or `None` if this needs a cell-level table."""
+    source = adata.raw if use_raw else adata
+    lookup = pd.Index(
+        source.var_names if gene_symbols is None else source.var[gene_symbols]
+    )
+    indices = lookup.get_indexer_for(names)
+    if (
+        len(indices) != len(names)
+        or (indices < 0).any()
+        or adata.obs.columns.isin(names).any()
+    ):
         return None
-    if adata.isbacked:
-        # backed data can only be indexed in increasing order
+    matrix = source.X if layer is None else adata.layers[layer]
+    if adata.isbacked:  # backed data can only be indexed in increasing order
         order = np.argsort(indices)
-        reverse = np.argsort(order)
-        return matrix[:, np.asarray(indices)[order]][:, reverse]
-    return matrix[:, indices]
+        matrix = matrix[:, indices[order]][:, np.argsort(order)]
+    else:
+        matrix = matrix[:, indices]
+    if isinstance(matrix, DaskArray):
+        matrix = matrix.rechunk({1: -1})  # aggregation needs one chunk of features
+    elif not isinstance(matrix, CSBase):
+        matrix = np.asarray(matrix)  # e.g. jax arrays
+    if log:
+        matrix = np.log1p(matrix)
+    # only pandas skips NaN values
+    return None if _contains_nan(matrix) else matrix
 
 
 def _prepare_plot_data(
@@ -241,40 +121,26 @@ def _prepare_plot_data(
     layer: str | None,
     gene_symbols: str | None,
 ):
-    """Select plotting data while preserving sparse and backed representations."""
+    """Select the plotting data, keeping it sparse or lazy where possible."""
     sanitize_anndata(adata)
     use_raw = check_use_raw(adata, use_raw, layer=layer)
-
-    categorical = _group_observations(adata, groupby, num_categories)
-
-    unique_var_names = list(dict.fromkeys(var_names))
-    indices, obs_keys, is_obs = _find_features(
-        adata, unique_var_names, use_raw=use_raw, gene_symbols=gene_symbols
+    names = list(dict.fromkeys(var_names))
+    # without `var_names`, this only reads `adata.obs`
+    obs, keys = _obs_df_with_groupby(
+        adata, [], groupby, layer=None, use_raw=False, gene_symbols=None
     )
-    matrix = _feature_matrix(adata, indices, use_raw=use_raw, layer=layer)
-    if obs_keys:
-        matrix = _add_obs_columns(
-            matrix, adata.obs[obs_keys].to_numpy(dtype=np.float64), is_obs
+    groups = _groupby_categorical(obs, keys, num_categories)
+
+    kwargs = dict(use_raw=use_raw, log=log, layer=layer, gene_symbols=gene_symbols)
+    data = _select_features(adata, names, **kwargs)
+    if data is None:  # `obs` columns, NaN values or invalid names
+        _, table = _prepare_dataframe(
+            adata, names, groupby, num_categories=num_categories, **kwargs
         )
-    if matrix is not None and not isinstance(matrix, np.ndarray | CSBase | DaskArray):
-        # e.g. jax arrays: aggregation doesn't support them, and only the plotted
-        # features are left
-        matrix = np.asarray(matrix)
-    if isinstance(matrix, DaskArray):
-        # only the few plotted features are left, and aggregation needs them in one chunk
-        matrix = matrix.rechunk({1: -1})
-    if log:
-        matrix = np.log1p(matrix)
+        data = table.to_numpy(np.float64, na_value=np.nan)
 
-    groupby_name = categorical.name
-    categorical = pd.Categorical(categorical)
-    return (
-        categorical.categories,
-        categorical,
-        groupby_name,
-        matrix,
-        unique_var_names,
-    )
+    categorical = pd.Categorical(groups)
+    return categorical.categories, categorical, groups.name, data, names
 
 
 @set_module("scanpy.pl")
@@ -435,17 +301,17 @@ class BasePlot:
         self._obs_tidy = value
 
     def _aggregate(self, func: AggType, *, data=None) -> pd.DataFrame:
-        """Aggregate selected plotting data without constructing a cell-level frame."""
+        """Aggregate the plotting data per group."""
         data = self._plot_data if data is None else data
-        with np.errstate(divide="ignore", invalid="ignore"):
-            if func == "mean" and _contains_nan(data):
-                values = _nan_skipping_mean(data, self._groupby_obs)
-            else:
+        if func == "mean" and isinstance(data, np.ndarray) and np.isnan(data).any():
+            # unlike `_aggregate`, pandas skips NaN values
+            grouped = pd.DataFrame(data).groupby(self._groupby_obs, observed=False)
+            values = grouped.mean().to_numpy()
+        else:
+            with np.errstate(divide="ignore", invalid="ignore"):  # empty categories
                 values = _aggregate(data, by=self._groupby_obs, func=func)[func]
-        if hasattr(values, "compute"):
+        if isinstance(values, DaskArray):
             values = values.compute()
-        if func == "mean" and np.issubdtype(data.dtype, np.floating):
-            values = values.astype(data.dtype, copy=False)
         frame = pd.DataFrame(
             values,
             index=pd.CategoricalIndex(
