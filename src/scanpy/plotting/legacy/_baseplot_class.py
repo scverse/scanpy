@@ -9,6 +9,8 @@ import numpy as np
 import pandas as pd
 from matplotlib import colormaps, gridspec
 from matplotlib import pyplot as plt
+from pandas.api.types import is_numeric_dtype
+from scipy import sparse
 
 from ... import logging as logg
 from ..._compat import CSBase, DaskArray, set_module, warn
@@ -73,6 +75,19 @@ def _contains_nan(data) -> bool:
     return bool(found.compute() if isinstance(values, DaskArray) else found)
 
 
+def _add_obs_columns(matrix, obs: np.ndarray):
+    """Append `obs` columns to `matrix`, keeping it sparse or lazy."""
+    if isinstance(matrix, CSBase):
+        obs = sparse.csr_array(obs)  # noqa: TID251
+        return sparse.hstack([matrix, obs], format="csr")
+    if isinstance(matrix, DaskArray):
+        import dask.array as da
+
+        obs = da.from_array(obs, chunks=(matrix.chunks[0], -1))
+        return da.concatenate([matrix, obs], axis=1)
+    return np.hstack([matrix, obs])
+
+
 def _select_features(
     adata: AnnData,
     names: Sequence[str],
@@ -82,16 +97,19 @@ def _select_features(
     layer: str | None,
     gene_symbols: str | None,
 ):
-    """Select `names` as an array, or `None` if this needs a cell-level table."""
+    """Select `names` from `var` and `obs`, or `None` if any of them is invalid."""
     source = adata.raw if use_raw else adata
     lookup = pd.Index(
         source.var_names if gene_symbols is None else source.var[gene_symbols]
     )
-    indices = lookup.get_indexer_for(names)
+    obs_keys = [name for name in names if name in adata.obs.columns]
+    features = [name for name in names if name not in obs_keys]
+    indices = lookup.get_indexer_for(features)
     if (
-        len(indices) != len(names)
+        len(indices) != len(features)
         or (indices < 0).any()
-        or adata.obs.columns.isin(names).any()
+        or lookup.isin(obs_keys).any()
+        or not all(is_numeric_dtype(adata.obs[key]) for key in obs_keys)
     ):
         return None
     matrix = source.X if layer is None else adata.layers[layer]
@@ -100,14 +118,20 @@ def _select_features(
         matrix = matrix[:, indices[order]][:, np.argsort(order)]
     else:
         matrix = matrix[:, indices]
+    if not isinstance(matrix, CSBase | DaskArray):
+        matrix = np.asarray(matrix)  # e.g. jax arrays
+    if obs_keys:
+        obs = adata.obs[obs_keys].to_numpy(np.float64, na_value=np.nan)
+        order = pd.Index([*features, *obs_keys]).get_indexer(names)
+        matrix = _add_obs_columns(matrix, obs)[:, order]
     if isinstance(matrix, DaskArray):
         matrix = matrix.rechunk({1: -1})  # aggregation needs one chunk of features
-    elif not isinstance(matrix, CSBase):
-        matrix = np.asarray(matrix)  # e.g. jax arrays
     if log:
         matrix = np.log1p(matrix)
-    # only pandas skips NaN values
-    return None if _contains_nan(matrix) else matrix
+    if not _contains_nan(matrix):
+        return matrix
+    # only pandas skips NaN values, which needs the selected columns to be dense
+    return matrix.toarray() if isinstance(matrix, CSBase) else np.asarray(matrix)
 
 
 def _prepare_plot_data(
@@ -133,7 +157,7 @@ def _prepare_plot_data(
 
     kwargs = dict(use_raw=use_raw, log=log, layer=layer, gene_symbols=gene_symbols)
     data = _select_features(adata, names, **kwargs)
-    if data is None:  # `obs` columns, NaN values or invalid names
+    if data is None:  # invalid names: the table-based code raises the errors
         _, table = _prepare_dataframe(
             adata, names, groupby, num_categories=num_categories, **kwargs
         )

@@ -427,10 +427,11 @@ def _grouped_adata(values: Any, groups: Any = tuple("aabbcc")) -> AnnData:
     [
         (_VALUES, ["g2", "g0", "g1", "g0"], "aabbcc", True),
         (_VALUES, ["g0", "g1"], ["a", "a", None, "b", "c", "c"], True),
-        (_VALUES, ["g0", "score"], "aabbcc", False),
+        (_VALUES, ["score", "g0"], "aabbcc", True),
+        (_VALUES, ["score"], "aabbcc", True),
         (_NAN_VALUES, ["g0", "g1", "g2"], "aabbcc", False),
     ],
-    ids=["genes", "ungrouped_cell", "obs_column", "nan"],
+    ids=["genes", "ungrouped_cell", "obs_column", "obs_only", "nan"],
 )
 @pytest.mark.parametrize("cutoff", [-1, 0, 1.5])
 @pytest.mark.parametrize("mean_only_expressed", [False, True])
@@ -509,7 +510,7 @@ def test_matrixplot_data_selection(
 def test_backed_plot_respects_var_name_order(tmp_path: Path, fmt: Callable) -> None:
     adata = _grouped_adata(fmt(_VALUES))
     adata.write_h5ad(tmp_path / "backed.h5ad")
-    var_names = ["g2", "g0", "g1"]
+    var_names = ["g2", "score", "g0", "g1"]
 
     backed = read_h5ad(tmp_path / "backed.h5ad", backed="r")
     try:
