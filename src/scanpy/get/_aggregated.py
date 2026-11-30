@@ -115,7 +115,7 @@ class Aggregate[ArrayT: np.ndarray | CSBase]:
         data = self.data
         if isinstance(data, CSBase):
             data = type(data)(
-                (np.ones(data.nnz, dtype="uint8"), data.indices, data.indptr),
+                ((data.data != 0).astype("uint8"), data.indices, data.indptr),
                 shape=data.shape,
             )
         else:

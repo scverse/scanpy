@@ -393,6 +393,21 @@ def test_aggregate_axis_specification(axis_name: Literal["obs", "var"]) -> None:
             ),
             id="mean",
         ),
+        pytest.param(
+            # explicit stored zero at (0, 0) must not be counted
+            sparse.csr_array(([0.0, 3.0], ([0, 0], [0, 1])), shape=(1, 2)),  # noqa: TID251
+            pd.DataFrame({"a": ["a"]}, index=["a"]),
+            ["a"],
+            ["count_nonzero"],
+            ad.AnnData(
+                obs=pd.DataFrame(
+                    {"a": pd.Categorical(["a"]), "n_obs_aggregated": [1]}, index=["a"]
+                ),
+                var=pd.DataFrame(index=[f"gene_{i}" for i in range(2)]),
+                layers={"count_nonzero": sparse.csr_array(np.array([[0, 1]]))},  # noqa: TID251
+            ),
+            id="count_nonzero-explicit-zero",
+        ),
     ],
 )
 def test_aggregate_examples(
