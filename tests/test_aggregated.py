@@ -445,6 +445,14 @@ def test_aggregate_examples(
             pd.Categorical(["d_g", "d_h", "f_h"]),
             id="two-3",
         ),
+        pytest.param(
+            dict(
+                a=pd.Categorical(["a_b", "a"]),
+                b=pd.Categorical(["c", "b_c"]),
+            ),
+            pd.Categorical(["a_b_c-1", "a_b_c"], categories=["a_b_c", "a_b_c-1"]),
+            id="colliding-labels",
+        ),
     ],
 )
 def test_combine_categories(
@@ -459,14 +467,10 @@ def test_combine_categories(
 
     pd.testing.assert_extension_array_equal(result, expected)
 
-    pd.testing.assert_index_equal(
-        pd.Index(result), result_label_df.index.astype("category")
-    )
+    pd.testing.assert_index_equal(result.categories, result_label_df.index)
 
-    reconstructed_df = pd.DataFrame(
-        [x.split("_") for x in result],
-        columns=list(label_cols),
-        index=result.astype(str),
+    reconstructed_df = (
+        label_df.set_axis(result.astype(str)).loc[result.categories].astype(str)
     ).astype("category")
     pd.testing.assert_frame_equal(reconstructed_df, result_label_df)
 
