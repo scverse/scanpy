@@ -30,6 +30,9 @@ python = "3.14"
 default-args = [  ]
 dependency-groups = [ "dev", "test-min" ]
 extra-dependencies = [ "ipykernel" ]
+overrides.matrix.tests.env-vars = [
+    { if = [ "internet" ], key = "SCANPY_INTERNET_TESTS", value = "only" },
+]
 overrides.matrix.deps.env-vars = [
     { if = [ "pre" ], key = "UV_PRERELEASE", value = "allow" },
     { if = [ "low-vers" ], key = "UV_CONSTRAINT", value = "ci/scanpy-low-vers.txt" },
@@ -59,3 +62,8 @@ overrides.matrix.deps.dependency-groups = [
 
 [[envs.hatch-test.matrix]]
 deps = [ "stable", "pre", "low-vers", "few-extras" ]
+
+# download tests are flaky (remote servers), so CI runs them in a separate, optional job
+[[envs.hatch-test.matrix]]
+deps = [ "stable" ]
+tests = [ "internet" ]

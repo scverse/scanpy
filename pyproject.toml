@@ -308,7 +308,7 @@ filterwarnings = [
 ]
 junit_family = "xunit1"
 markers = [
-    "internet: tests which rely on internet resources (enable with `--internet-tests`)",
+    "internet: tests which rely on internet resources (enable with `SCANPY_INTERNET_TESTS=include` or `only`)",
     "gpu: tests that use a GPU (unused, required by anndata.tests.helpers)",
     "array_api: tests that use array_api (unused, required by anndata.tests.helpers)",
 ]
