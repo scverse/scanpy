@@ -704,52 +704,15 @@ def aggregate_array(
 
 def _combine_categories(label_df: pd.DataFrame) -> tuple[pd.Categorical, pd.DataFrame]:
     """Return both the result categories and a dataframe labelling each row."""
-    from itertools import product
+    from anndata.utils import make_index_unique
 
-    df = pd.DataFrame(
-        {
-            c: pd.Categorical(label_df[c]).remove_unused_categories()
-            for c in label_df.columns
-        },
-    )
-    n_categories = [len(df[c].cat.categories) for c in label_df.columns]
-
-    # It's like np.concatenate([x for x in product(*[range(n) for n in n_categories])])
-    code_combinations = np.indices(n_categories).reshape(len(n_categories), -1)
-    result_categories = pd.Index([
-        "_".join(map(str, x))
-        for x in product(*[df[c].cat.categories for c in label_df.columns])
-    ])
-
-    # Dataframe with unique combination of categories for each row
-    new_label_df = pd.DataFrame(
-        {
-            c: pd.Categorical.from_codes(code_combinations[i], df[c].cat.categories)
-            for i, c in enumerate(label_df.columns)
-        },
-        index=result_categories,
-    )
-
-    # Calculating result codes
-    # First factor needs to be 1
-    factors = np.ones(len(label_df.columns) + 1, dtype=np.int32)
-    np.cumprod(n_categories[::-1], out=factors[1:])
-    factors = factors[:-1][::-1]
-
-    code_array = np.zeros((len(label_df.columns), df.shape[0]), dtype=np.int32)
-    for i, c in enumerate(label_df.columns):
-        code_array[i] = df[c].cat.codes
-    code_array *= factors[:, None]
-
-    codes = code_array.sum(axis=0)
-    codes = np.where(np.any(code_array < 0, axis=0), -1, codes)
-    result_categorical = pd.Categorical.from_codes(codes, categories=result_categories)
-
-    # Filter unused categories
-    result_categorical = result_categorical.remove_unused_categories()
-    new_label_df = new_label_df.loc[result_categorical.categories]
-
-    return result_categorical, new_label_df
+    groups = label_df.astype("category").groupby(list(label_df.columns), observed=True)
+    codes = groups.ngroup().fillna(-1).astype(np.intp).to_numpy()
+    new_label_df = groups.size().index.to_frame(index=False)
+    # joined labels can collide, e.g. ("a_b", "c") and ("a", "b_c") (#4526)
+    labels = make_index_unique(new_label_df.astype(str).agg("_".join, axis=1))
+    new_label_df.index = labels
+    return pd.Categorical.from_codes(codes, categories=labels), new_label_df
 
 
 def _group_counts(
