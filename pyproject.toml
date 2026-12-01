@@ -56,7 +56,6 @@ dependencies = [
     "fast-array-utils[accel,sparse]>=1.5",
     "h5py>=3.12.1",
     "joblib",
-    "matplotlib>=3.10",
     "natsort",
     "networkx>=3.4",
     "numba>=0.61.2",
@@ -104,7 +103,6 @@ scanpy2 = [
     "holoviews>=1.23.2",
     "hv-anndata>=0.0.3a5",
     "igraph>=1",
-    "matplotlib>=3.11",
     "scanpy[illico]",
     "scikit-misc>=0.5.1",
 ]
@@ -273,9 +271,6 @@ filterwarnings = [
     "ignore::ImportWarning:umap",
     # matplotlib<3.10.7 uses old pyparsing APIs
     "ignore::pyparsing.warnings.PyparsingDeprecationWarning",
-    # seaborn≤0.13.2 causes some matplotlib warnings
-    "ignore::PendingDeprecationWarning:seaborn",
-    "ignore:vert.*bool was deprecated:matplotlib.MatplotlibDeprecationWarning:seaborn",
     # matplotlib<3.10.4 causes a Pillow warning
     "ignore:.*Pillow:DeprecationWarning",
     # networkx 2.x warns about scipy.sparse changes

@@ -48,12 +48,8 @@ def original_settings(
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Generator[Mapping[str, object]]:
-    """Switch to agg backend, reset settings, and close all figures at teardown."""
-    # make sure seaborn is imported and did its thing
+    """Reset settings."""
     import anndata as ad
-    import seaborn as sns  # noqa: F401
-    from matplotlib import pyplot as plt
-    from matplotlib.testing import setup
 
     import scanpy as sc
     from scanpy._compat import pkg_version
@@ -68,7 +64,6 @@ def original_settings(
             )
         })
 
-    setup()
     sc.settings.preset = sc.Preset.ScanpyV1
     if pkg_version("anndata") < Version("0.13"):
         ad.settings.zarr_write_format = 3
@@ -91,7 +86,6 @@ def original_settings(
 
     yield _original_settings
 
-    plt.close("all")
     # also reset at teardown: module/session fixtures are set up before this fixture
     sc.settings.preset = sc.Preset.ScanpyV1
 

@@ -23,7 +23,6 @@ from anndata.io import (
     read_text,
     read_zarr,
 )
-from matplotlib.image import imread
 from packaging.version import Version
 from scverse_misc import Deprecation, deprecated
 
@@ -455,6 +454,8 @@ def read_visium(
                 else:
                     msg = f"Could not find {f}"
                     raise OSError(msg)
+
+        from matplotlib.image import imread
 
         adata.uns["spatial"][library_id]["images"] = dict()
         for res in ["hires", "lowres"]:
