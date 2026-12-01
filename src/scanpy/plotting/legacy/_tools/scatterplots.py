@@ -964,6 +964,10 @@ def tsne(adata: AnnData, **kwargs) -> Figure | Axes | list[Axes] | None:
 def diffmap(adata: AnnData, **kwargs) -> Figure | Axes | list[Axes] | None:
     """Scatter plot in Diffusion Map basis.
 
+    The first diffusion component is uninformative,
+    so unless `dimensions` or `components` are given,
+    this plots from the second component on (i.e. `DC2` vs. `DC3`).
+
     Parameters
     ----------
     {adata_color_etc}
@@ -991,6 +995,9 @@ def diffmap(adata: AnnData, **kwargs) -> Figure | Axes | list[Axes] | None:
     tl.diffmap
 
     """
+    if kwargs.get("dimensions") is None and kwargs.get("components") is None:
+        ndims = 3 if kwargs.get("projection") == "3d" else 2
+        kwargs["dimensions"] = tuple(range(1, ndims + 1))
     return embedding(adata, "diffmap", **kwargs)
 
 
