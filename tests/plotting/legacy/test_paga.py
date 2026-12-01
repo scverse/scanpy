@@ -80,6 +80,66 @@ def test_paga_pie(plot_cmp, pbmc) -> None:
     plot_cmp("paga_pie")
 
 
+@SKIP_IF_OLD_IGRAPH
+@pytest.mark.parametrize(("ncols", "expected_shape"), [(1, (3, 1)), (2, (2, 2))])
+def test_paga_ncols(pbmc, ncols, expected_shape) -> None:
+    axs = sc.pl.paga(
+        pbmc,
+        color=["CST3", "GATA2", "cool_feature"],
+        ncols=ncols,
+        show=False,
+    )
+
+    assert len(axs) == 3
+    assert axs[0].get_subplotspec().get_gridspec().get_geometry() == expected_shape
+    plt.close(axs[0].figure)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "exc_cls", "match"),
+    [
+        *(
+            pytest.param(
+                dict(ncols=ncols),
+                ValueError,
+                r"ncols.*positive integer",
+                id=f"ncols={ncols}",
+            )
+            for ncols in [0, -1, True, 1.5]
+        ),
+        pytest.param(
+            dict(color="degree_dashed"),
+            NotImplementedError,
+            r"degree_dashed.*dashed_edges",
+            id="degree_dashed-no-dashed_edges",
+        ),
+    ],
+)
+def test_paga_rejects_invalid(
+    pbmc_session, kwargs, exc_cls: type[Exception], match: str
+) -> None:
+    with pytest.raises(exc_cls, match=match):
+        sc.pl.paga(pbmc_session, add_pos=False, show=False, **kwargs)
+    plt.close("all")
+
+
+def test_paga_ncols_rejects_ax() -> None:
+    fig, ax = plt.subplots()
+    with pytest.raises(ValueError, match="Cannot specify `ncols`"):
+        sc.pl.paga(None, ncols=2, ax=ax)
+    plt.close(fig)
+
+
+@SKIP_IF_OLD_IGRAPH
+def test_paga_ncols_custom_colorbar(pbmc) -> None:
+    cax_fig, cax = plt.subplots()
+    ax = sc.pl.paga(pbmc, color="CST3", ncols=1, cax=cax, show=False)
+
+    assert ax.figure is not cax_fig
+    plt.close(ax.figure)
+    plt.close(cax_fig)
+
+
 def test_paga_path(plot_cmp, pbmc) -> None:
     pbmc.uns["iroot"] = 0
     sc.tl.dpt(pbmc)

@@ -1,18 +1,29 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, overload
+from functools import partial
+from typing import TYPE_CHECKING, Literal, NamedTuple, TypedDict, overload
 
 import numpy as np
 from anndata import AnnData
+from scverse_misc import Deprecation, deprecated_arg
 
 from ... import logging as logg
 from ..._compat import CSBase, DaskArray, warn
-from ..._docs import doc_rng
+from ..._docs import DEPR_KEY_ADDED, doc_out_multi, doc_rng, doc_use
 from ..._keys import _embedding_keys
-from ..._settings import Default, Preset, settings
+from ..._settings import Default, settings
 from ..._utils import _doc_params, get_literal_vals, is_backed_type
 from ..._utils.random import _accepts_legacy_random_state, _legacy_random_state
-from ...get import _check_mask, _get_arr
+from ...get._out import _dest_key, _out_dests, _write_dests, deprecated_copy
+from ...get._uns import _ref_to_uns, _use_to_uns
+from ...get._use import (
+    _check_mask,
+    _get_arr,
+    _is_multi,
+    _mask_arg,
+    _mask_hvg,
+    _resolve_obs,
+)
 from .._docs import doc_mask_var
 from ._compat import _pca_compat_sparse
 
@@ -23,9 +34,12 @@ if TYPE_CHECKING:
 
     import dask_ml.decomposition as dmld
     import sklearn.decomposition as skld
-    from numpy.typing import DTypeLike, NDArray
+    from numpy.typing import DTypeLike
 
     from ..._utils.random import RNGLike, SeedLike
+    from ...get._out import OutKind
+    from ...get._types import Mask, MultiAcc, RepAcc, _SetRep
+    from ._dask import PCAEighDask
 
 
 type MethodDaskML = type[dmld.PCA | dmld.IncrementalPCA | dmld.TruncatedSVD]
@@ -44,31 +58,111 @@ type SvdSolvSkearn = (
     SvdSolvPCADenseSklearn | SvdSolvPCASparseSklearn | SvdSolvTruncatedSVDSklearn
 )
 
+type _Estimator = (
+    skld.PCA
+    | skld.IncrementalPCA
+    | skld.TruncatedSVD
+    | dmld.PCA
+    | dmld.IncrementalPCA
+    | dmld.TruncatedSVD
+    | PCAEighDask
+)
+
 type SvdSolvPCACustom = Literal["covariance_eigh"]
 type SvdSolver = SvdSolvDaskML | SvdSolvSkearn | SvdSolvPCACustom
 
 
-@_doc_params(mask_var=doc_mask_var, rng=doc_rng)
+class PcaResult[E = np.ndarray | DaskArray, L = np.ndarray](NamedTuple):
+    """Outputs of :func:`~scanpy.pp.pca`."""
+
+    embedding: E
+    """PCA representation (coordinates) of the observations, shape `(n_obs, n_comps)`."""
+    loadings: L
+    """The principal components containing the loadings, shape `(n_vars, n_comps)`.
+
+    If `mask` was used, rows of variables not selected by it are zero.
+    If `use` is an `.obsm` array, its shape is `(n_columns, n_comps)` instead,
+    and it isn’t written to `.varm` by default.
+    """
+
+
+class PcaOut(TypedDict, total=False):
+    """Where a mapping `out` of :func:`~scanpy.pp.pca` writes each output, see :class:`~scanpy.pp.PcaResult`."""
+
+    embedding: MultiAcc | str
+    loadings: MultiAcc | str
+
+
+PCA_KINDS: PcaResult[set[OutKind], set[OutKind]] = PcaResult({"obsm"}, {"varm"})
+"""Where `out` can write the outputs of `pp.pca`."""
+
+
+def _pca_dests(
+    key_added: str | Default | None, *, multi: bool = False
+) -> PcaResult[_SetRep | None, _SetRep | None]:
+    """Where `key_added` put the outputs of `pp.pca`.
+
+    If `multi` (PCA ran on an `.obsm` array), the loadings went to `.uns` instead.
+    """
+    keys = _embedding_keys("pca", key_added)
+    return PcaResult(dict(obsm=keys.obsm), None if multi else dict(varm=keys.varm))
+
+
+@_doc_params(
+    mask=doc_mask_var,
+    rng=doc_rng,
+    use=doc_use("Which matrix to run PCA on."),
+    out=doc_out_multi(
+        dict(
+            embedding=(
+                "The PCA representation. "
+                "By default written to `A.obsm['X_pca']` "
+                "(`A.obsm['pca']` if :attr:`scanpy.settings.preset` is "
+                ":attr:`~scanpy.Preset.ScanpyV2Preview`)."
+            ),
+            loadings=(
+                "The principal components containing the loadings. "
+                "By default written to `A.varm['PCs']` "
+                "(`A.varm['pca']` if :attr:`scanpy.settings.preset` is "
+                ":attr:`~scanpy.Preset.ScanpyV2Preview`). "
+                "If `use` points to `.obsm`, stored in the `.uns` entry instead."
+            ),
+        ),
+        example="{'embedding': A.obsm['pca']}",
+        returns=":class:`~scanpy.pp.PcaResult`",
+        uns=True,
+        key_added=(
+            "`key_added='k'` is `out={'embedding': A.obsm['k'], 'loadings': A.varm['k']}`."
+        ),
+    ),
+)
 @_accepts_legacy_random_state(0)
-def pca(  # noqa: PLR0912, PLR0913, PLR0915
+@deprecated_arg("mask_var", Deprecation("1.13.0", "Use `mask` instead."))
+@deprecated_arg("layer", Deprecation("1.13.0", "Use `use` instead."))
+@deprecated_arg("obsm", Deprecation("1.13.0", "Use `use` instead."))
+@deprecated_arg("key_added", DEPR_KEY_ADDED)
+@deprecated_copy
+def pca(  # noqa: PLR0913
     data: AnnData | np.ndarray | CSBase,
     n_comps: int | None = None,
     *,
-    layer: str | None = None,
-    obsm: str | None = None,
+    use: RepAcc | str | None = None,
     zero_center: bool = True,
     svd_solver: SvdSolver | None = None,
     chunked: bool = False,
     chunk_size: int | None = None,
     rng: SeedLike | RNGLike | None = None,
     return_info: bool = False,
-    mask_var: NDArray[np.bool] | str | Default | None = Default(
-        "adata.var.get('highly_variable')"
-    ),
+    mask: Mask | Default | None = Default("adata.var.get('highly_variable')"),
     dtype: DTypeLike = "float32",
-    key_added: str | Default | None = Default(preset=("pca", "key_added")),
+    out: MultiAcc | str | PcaOut | bool = False,
+    # deprecated
+    key_added: str | None = None,
     copy: bool = False,
-) -> AnnData | np.ndarray | CSBase | None:
+    layer: str | None = None,
+    obsm: str | None = None,
+    mask_var: Mask | None = None,
+) -> AnnData | PcaResult | np.ndarray | CSBase | None:
     r"""Principal component analysis :cite:p:`Pedregosa2011`.
 
     Computes PCA coordinates, loadings and variance decomposition.
@@ -106,10 +200,7 @@ def pca(  # noqa: PLR0912, PLR0913, PLR0915
     n_comps
         Number of principal components to compute. Defaults to 50,
         or 1 - minimum dimension size of selected representation.
-    layer
-        If provided, which element of :attr:`~anndata.AnnData.layers` to use for PCA instead of `X`.
-    obsm
-        If provided, which element of :attr:`~anndata.AnnData.obsm` to use for PCA instead of `X`.
+    {use}
     zero_center
         If `True`, compute (or approximate) PCA from covariance matrix.
         If `False`, performa a truncated SVD instead of PCA.
@@ -158,18 +249,14 @@ def pca(  # noqa: PLR0912, PLR0913, PLR0915
     return_info
         Only relevant when not passing an :class:`~anndata.AnnData`:
         see “Returns”.
-    {mask_var}
+    {mask}
     dtype
         Numpy data type string to which to convert the result.
-    key_added
-        If not specified, the embedding is stored as
-        :attr:`~anndata.AnnData.obsm`\ `['X_pca']`, the loadings as
-        :attr:`~anndata.AnnData.varm`\ `['PCs']`, and the the parameters in
-        :attr:`~anndata.AnnData.uns`\ `['pca']`.
-        If specified, the embedding is stored as
-        :attr:`~anndata.AnnData.obsm`\ ``[key_added]``, the loadings as
-        :attr:`~anndata.AnnData.varm`\ ``[key_added]``, and the the parameters in
-        :attr:`~anndata.AnnData.uns`\ ``[key_added]``.
+    {out}
+
+        Only valid if `data` is an :class:`~anndata.AnnData`.
+        With `out=True`, the `.uns` entry (including the variance) is neither written nor returned,
+        use array input with `return_info=True` to get it.
     copy
         If an :class:`~anndata.AnnData` is passed, determines whether a copy
         is returned. Is ignored otherwise.
@@ -179,28 +266,34 @@ def pca(  # noqa: PLR0912, PLR0913, PLR0915
     If `data` is array-like and `return_info=False` was passed,
     this function returns the PCA representation of `data` as an
     array of the same type as the input array.
+    If `return_info=True` was passed, it returns a tuple of
+    the PCA representation, components, variance ratio and variance.
 
-    Otherwise, it returns `None` if `copy=False`, else an updated `AnnData` object.
-    Sets the following fields:
+    Otherwise, it returns the outputs as a :class:`~scanpy.pp.PcaResult` if `out=True`, else `None`.
+    By default sets the following fields (see `out` for others):
 
-    `.obsm['X_pca' | key_added]` : :class:`~scipy.sparse.csr_matrix` | :class:`~scipy.sparse.csc_matrix` | :class:`~numpy.ndarray` (shape `(adata.n_obs, n_comps)`)
+    `.obsm['X_pca']` : :class:`~scipy.sparse.csr_matrix` | :class:`~scipy.sparse.csc_matrix` | :class:`~numpy.ndarray` (shape `(adata.n_obs, n_comps)`)
         PCA representation of data.
-    `.varm['PCs' | key_added]` : :class:`~numpy.ndarray` (shape `(adata.n_vars, n_comps)`)
-        The principal components containing the loadings *when `obsm=None`*.
-    `.uns['pca' | key_added]['components']` : :class:`~numpy.ndarray` (shape `(adata.obsm[obsm].shape[1], n_comps)`)
-        The principal components containing the loadings *when `obsm="..."`*.
-    `.uns['pca' | key_added]['variance_ratio']` : :class:`~numpy.ndarray` (shape `(n_comps,)`)
+    `.varm['PCs']` : :class:`~numpy.ndarray` (shape `(adata.n_vars, n_comps)`)
+        The principal components containing the loadings *unless `use` points to `.obsm`*.
+    `.uns['pca']['components']` : :class:`~numpy.ndarray` (shape `(adata.obsm[...].shape[1], n_comps)`)
+        The principal components containing the loadings *when `use` points to `.obsm`*.
+    `.uns['pca']['variance_ratio']` : :class:`~numpy.ndarray` (shape `(n_comps,)`)
         Ratio of explained variance.
-    `.uns['pca' | key_added]['variance']` : :class:`~numpy.ndarray` (shape `(n_comps,)`)
+    `.uns['pca']['variance']` : :class:`~numpy.ndarray` (shape `(n_comps,)`)
         Explained variance, equivalent to the eigenvalues of the
         covariance matrix.
 
     """
     logg_start = logg.info("computing PCA")
+    if use is not None:
+        use = _resolve_obs(use, rep=True)
+    # `.obsm` columns aren’t variables, so the loadings can’t go to `.varm`
+    multi = obsm is not None or _is_multi(use)
     rng = np.random.default_rng(rng)
-    if (layer is not None or obsm is not None) and chunked:
+    if (layer is not None or obsm is not None or use is not None) and chunked:
         # Current chunking implementation relies on pca being called on X
-        msg = "Cannot use `layer`/`obsm` and `chunked` at the same time."
+        msg = "Cannot use `use`/`layer`/`obsm` and `chunked` at the same time."
         raise NotImplementedError(msg)
 
     # chunked calculation is not randomized, anyways
@@ -210,168 +303,51 @@ def pca(  # noqa: PLR0912, PLR0913, PLR0915
             "reproducible across different computational platforms. For exact "
             "reproducibility, choose `svd_solver='arpack'`."
         )
-    if return_anndata := isinstance(data, AnnData):
-        if (layer is None and obsm is None) and not chunked and is_backed_type(data.X):
-            msg = f"PCA is not implemented for matrices of type {type(data.X)} with chunked as False"
-            raise NotImplementedError(msg)
-        adata = data.copy() if copy else data
-    else:
-        adata = AnnData(data)
+    return_anndata = isinstance(data, AnnData)
+    adata, dests = _input_adata(
+        data,
+        out=out,
+        key_added=key_added,
+        multi=multi,
+        uses_x=layer is None and obsm is None and use is None,
+        chunked=chunked,
+    )
 
-    if isinstance(mask_var, Default):
-        if "highly_variable" not in adata.var:
-            mask_var = None
-        elif settings.preset is Preset.ScanpyV2Preview:
-            mask_var = "var.highly_variable"
-        else:
-            mask_var = "highly_variable"
-    elif mask_var is not None and obsm is not None:
-        msg = "Argument `mask_var` is incompatible with `obsm`."
+    mask = _mask_arg(mask, mask_var, dim="var")
+    if not isinstance(mask, Default) and mask is not None and multi:
+        # `mask` selects variables, which an `.obsm` array’s columns aren’t
+        msg = "Argument `mask` is incompatible with `.obsm` arrays."
         raise ValueError(msg)
-    mask_var_param, mask_var = mask_var, _check_mask(adata, mask_var, "var")
+    mask = None if multi and isinstance(mask, Default) else _mask_hvg(adata, mask)
+    mask_param, mask_var = mask, _check_mask(adata, mask, "var")
     adata_comp = adata[:, mask_var] if mask_var is not None else adata
 
+    x = _get_arr(adata_comp, use, layer=layer, obsm=obsm)
     if n_comps is None:
-        min_dim = min(adata_comp.n_vars, adata_comp.n_obs)
+        min_dim = min(x.shape)
         n_comps = min_dim - 1 if min_dim <= settings.N_PCS else settings.N_PCS
 
     logg.info(f"    with {n_comps=}")
 
-    x = _get_arr(adata_comp, layer=layer, obsm=obsm)
-    if is_backed_type(x) and (layer is not None or obsm is not None):
+    if is_backed_type(x) and (layer is not None or obsm is not None or use is not None):
         msg = f"PCA is not implemented for matrices of type {type(x)} from layers/obsm"
         raise NotImplementedError(msg)
 
-    if chunked:
-        if not zero_center or svd_solver not in {None, "arpack"}:
-            logg.debug("Ignoring zero_center, rng, svd_solver")
-
-        incremental_pca_kwargs = dict()
-        if isinstance(x, DaskArray):
-            from dask.array import zeros
-            from dask_ml.decomposition import IncrementalPCA
-
-            incremental_pca_kwargs["svd_solver"] = _handle_dask_ml_args(
-                svd_solver, IncrementalPCA
-            )
-        else:
-            from numpy import zeros
-            from sklearn.decomposition import IncrementalPCA
-
-        x_pca = zeros((x.shape[0], n_comps), x.dtype)
-
-        pca_ = IncrementalPCA(n_components=n_comps, **incremental_pca_kwargs)
-
-        for chunk, _, _ in adata_comp.chunked_X(chunk_size):
-            chunk_dense = chunk.toarray() if isinstance(chunk, CSBase) else chunk
-            pca_.partial_fit(chunk_dense)
-
-        for chunk, start, end in adata_comp.chunked_X(chunk_size):
-            chunk_dense = chunk.toarray() if isinstance(chunk, CSBase) else chunk
-            x_pca[start:end] = pca_.transform(chunk_dense)
-    elif zero_center:
-        if isinstance(x, CSBase) and svd_solver == "lobpcg":
-            msg = (
-                f"{svd_solver=} for sparse relies on legacy code and will not be supported in the future. "
-                "Also the lobpcg solver has been observed to be inaccurate. Please use 'arpack' instead."
-            )
-            warn(msg, FutureWarning)
-            x_pca, pca_ = _pca_compat_sparse(x, n_comps, solver=svd_solver, rng=rng)
-        else:
-            if not isinstance(x, DaskArray):
-                from sklearn.decomposition import PCA
-
-                svd_solver = _handle_sklearn_args(
-                    svd_solver, PCA, sparse=isinstance(x, CSBase)
-                )
-                pca_ = PCA(
-                    n_components=n_comps,
-                    svd_solver=svd_solver,
-                    random_state=_legacy_random_state(rng),
-                )
-            elif isinstance(x._meta, CSBase) or svd_solver == "covariance_eigh":
-                from ._dask import PCAEighDask
-
-                if svd_solver not in {None, "covariance_eigh"}:
-                    msg = f"Ignoring {svd_solver=} when using a sparse dask array"
-                    warn(msg, UserWarning)
-                pca_ = PCAEighDask(n_components=n_comps)
-            else:
-                from dask_ml.decomposition import PCA
-
-                svd_solver = _handle_dask_ml_args(svd_solver, PCA)
-                pca_ = PCA(
-                    n_components=n_comps,
-                    svd_solver=svd_solver,
-                    random_state=_legacy_random_state(rng),
-                )
-            x_pca = pca_.fit_transform(x)
-    else:
-        if isinstance(x, DaskArray):
-            if isinstance(x._meta, CSBase):
-                msg = (
-                    "`zero_center=False` is not supported for sparse Dask arrays (yet). "
-                    "See <https://github.com/dask/dask-ml/issues/123>."
-                )
-                raise TypeError(msg)
-            from dask_ml.decomposition import TruncatedSVD
-
-            svd_solver = _handle_dask_ml_args(svd_solver, TruncatedSVD)
-        else:
-            from sklearn.decomposition import TruncatedSVD
-
-            svd_solver = _handle_sklearn_args(svd_solver, TruncatedSVD)
-
-        logg.debug(
-            "    without zero-centering: \n"
-            "    the explained variance does not correspond to the exact statistical definition\n"
-            "    the first component, e.g., might be heavily influenced by different means\n"
-            "    the following components often resemble the exact PCA very closely"
-        )
-        pca_ = TruncatedSVD(
-            n_components=n_comps,
-            random_state=_legacy_random_state(rng),
-            algorithm=svd_solver,
-        )
-        x_pca = pca_.fit_transform(x)
+    x_pca, pca_ = _fit(
+        adata_comp,
+        x,
+        n_comps,
+        chunked=chunked,
+        zero_center=zero_center,
+        svd_solver=svd_solver,
+        rng=rng,
+        chunk_size=chunk_size,
+    )
 
     if x_pca.dtype.descr != np.dtype(dtype).descr:
         x_pca = x_pca.astype(dtype)
 
-    if return_anndata:
-        keys = _embedding_keys("pca", key_added)
-        adata.obsm[keys.obsm] = x_pca
-
-        if obsm:
-            pass  # see below, components are stored in `uns`.
-        elif mask_var is not None:
-            adata.varm[keys.varm] = np.zeros(shape=(adata.n_vars, n_comps))
-            adata.varm[keys.varm][mask_var] = pca_.components_.T
-        else:
-            adata.varm[keys.varm] = pca_.components_.T
-
-        adata.uns[keys.uns] = dict(
-            params=dict(
-                zero_center=zero_center,
-                mask_var=mask_var_param,
-                **(dict(layer=layer) if layer is not None else {}),
-                **(dict(obsm=obsm) if obsm is not None else {}),
-            ),
-            variance=pca_.explained_variance_,
-            variance_ratio=pca_.explained_variance_ratio_,
-            **(dict(components=pca_.components_.T) if obsm is not None else {}),
-        )
-
-        logg.info("    finished", time=logg_start)
-        logg.debug(
-            "and added\n"
-            f"    {keys.obsm!r}, the PCA coordinates (adata.obs)\n"
-            f"    {keys.varm!r}, the loadings (adata.varm)\n"
-            f"    'pca_variance', the variance / eigenvalues (adata.uns[{keys.uns!r}])\n"
-            f"    'pca_variance_ratio', the variance ratio (adata.uns[{keys.uns!r}])"
-        )
-        return adata if copy else None
-    else:
+    if not return_anndata:
         logg.info("    finished", time=logg_start)
         if return_info:
             return (
@@ -380,8 +356,220 @@ def pca(  # noqa: PLR0912, PLR0913, PLR0915
                 pca_.explained_variance_ratio_,
                 pca_.explained_variance_,
             )
-        else:
-            return x_pca
+        return x_pca
+
+    loadings = pca_.components_.T
+    if mask_var is not None and not multi:
+        loadings = np.zeros(shape=(adata.n_vars, n_comps))
+        loadings[mask_var] = pca_.components_.T
+    vals = PcaResult(x_pca, loadings)
+    if dests is True:
+        logg.info("    finished", time=logg_start)
+        return vals
+    key, dests = dests
+    keys = _embedding_keys("pca", key)
+    adata.uns[keys.uns] = dict(
+        params=dict(
+            zero_center=zero_center,
+            mask_var=_ref_to_uns(mask_param, mask_var),
+            **(dict(layer=layer) if layer is not None else {}),
+            **(dict(obsm=obsm) if obsm is not None else {}),
+            **_use_to_uns(use, rep=False),
+        ),
+        variance=pca_.explained_variance_,
+        variance_ratio=pca_.explained_variance_ratio_,
+        **(dict(components=pca_.components_.T) if multi else {}),
+    )
+    _write_dests(adata, vals, dests)
+
+    logg.info("    finished", time=logg_start)
+    logg.debug(
+        "and added\n"
+        f"    {_dest_key(dests.embedding)!r}, the PCA coordinates (adata.obsm)\n"
+        f"    {_dest_key(dests.loadings)!r}, the loadings (adata.varm)\n"
+        f"    'pca_variance', the variance / eigenvalues (adata.uns[{keys.uns!r}])\n"
+        f"    'pca_variance_ratio', the variance ratio (adata.uns[{keys.uns!r}])"
+    )
+    return None
+
+
+def _input_adata(
+    data: AnnData | np.ndarray | CSBase,
+    *,
+    out: MultiAcc | str | PcaOut | bool,
+    key_added: str | None,
+    multi: bool,
+    uses_x: bool,
+    chunked: bool,
+) -> tuple[
+    AnnData,
+    tuple[str | Default | None, PcaResult[_SetRep | None, _SetRep | None]]
+    | Literal[True]
+    | None,
+]:
+    """Validate ``data`` and ``out``, return the AnnData to run on and the destinations (``None`` for array input)."""
+    if not isinstance(data, AnnData):
+        if out is not False:
+            msg = "Argument `out` is only valid if an AnnData object is passed."
+            raise TypeError(msg)
+        return AnnData(data), None
+    if uses_x and not chunked and is_backed_type(data.X):
+        msg = f"PCA is not implemented for matrices of type {type(data.X)} with chunked as False"
+        raise NotImplementedError(msg)
+    dests = _out_dests(
+        out,
+        key_added,
+        dests=partial(_pca_dests, multi=multi),
+        kinds=PCA_KINDS,
+        uns=True,
+        default=Default(),
+    )
+    return data, dests
+
+
+def _fit(
+    adata_comp: AnnData,
+    x: np.ndarray | CSBase | DaskArray,
+    n_comps: int,
+    *,
+    chunked: bool,
+    zero_center: bool,
+    svd_solver: SvdSolver | None,
+    rng: np.random.Generator,
+    chunk_size: int,
+) -> tuple[np.ndarray | DaskArray, _Estimator]:
+    """Fit the PCA model and return the PCA representation of ``x`` and the fitted model."""
+    if chunked:
+        return _fit_chunked(
+            adata_comp,
+            x,
+            n_comps,
+            svd_solver=svd_solver,
+            zero_center=zero_center,
+            chunk_size=chunk_size,
+        )
+    if zero_center:
+        return _fit_centered(x, n_comps, svd_solver=svd_solver, rng=rng)
+    return _fit_uncentered(x, n_comps, svd_solver=svd_solver, rng=rng)
+
+
+def _fit_chunked(
+    adata_comp: AnnData,
+    x: np.ndarray | CSBase | DaskArray,
+    n_comps: int,
+    *,
+    svd_solver: SvdSolver | None,
+    zero_center: bool,
+    chunk_size: int,
+) -> tuple[np.ndarray | DaskArray, _Estimator]:
+    """Fit an incremental PCA chunk by chunk and transform ``adata_comp.X``."""
+    if not zero_center or svd_solver not in {None, "arpack"}:
+        logg.debug("Ignoring zero_center, rng, svd_solver")
+
+    incremental_pca_kwargs = dict()
+    if isinstance(x, DaskArray):
+        from dask.array import zeros
+        from dask_ml.decomposition import IncrementalPCA
+
+        incremental_pca_kwargs["svd_solver"] = _handle_dask_ml_args(
+            svd_solver, IncrementalPCA
+        )
+    else:
+        from numpy import zeros
+        from sklearn.decomposition import IncrementalPCA
+
+    x_pca = zeros((x.shape[0], n_comps), x.dtype)
+
+    pca_ = IncrementalPCA(n_components=n_comps, **incremental_pca_kwargs)
+
+    for chunk, _, _ in adata_comp.chunked_X(chunk_size):
+        chunk_dense = chunk.toarray() if isinstance(chunk, CSBase) else chunk
+        pca_.partial_fit(chunk_dense)
+
+    for chunk, start, end in adata_comp.chunked_X(chunk_size):
+        chunk_dense = chunk.toarray() if isinstance(chunk, CSBase) else chunk
+        x_pca[start:end] = pca_.transform(chunk_dense)
+    return x_pca, pca_
+
+
+def _fit_centered(
+    x: np.ndarray | CSBase | DaskArray,
+    n_comps: int,
+    *,
+    svd_solver: SvdSolver | None,
+    rng: np.random.Generator,
+) -> tuple[np.ndarray | DaskArray, _Estimator]:
+    """Fit a PCA with the implicitly or explicitly zero-centered data and transform ``x``."""
+    if isinstance(x, CSBase) and svd_solver == "lobpcg":
+        msg = (
+            f"{svd_solver=} for sparse relies on legacy code and will not be supported in the future. "
+            "Also the lobpcg solver has been observed to be inaccurate. Please use 'arpack' instead."
+        )
+        warn(msg, FutureWarning)
+        return _pca_compat_sparse(x, n_comps, solver=svd_solver, rng=rng)
+    if not isinstance(x, DaskArray):
+        from sklearn.decomposition import PCA
+
+        svd_solver = _handle_sklearn_args(svd_solver, PCA, sparse=isinstance(x, CSBase))
+        pca_ = PCA(
+            n_components=n_comps,
+            svd_solver=svd_solver,
+            random_state=_legacy_random_state(rng),
+        )
+    elif isinstance(x._meta, CSBase) or svd_solver == "covariance_eigh":
+        from ._dask import PCAEighDask
+
+        if svd_solver not in {None, "covariance_eigh"}:
+            msg = f"Ignoring {svd_solver=} when using a sparse dask array"
+            warn(msg, UserWarning)
+        pca_ = PCAEighDask(n_components=n_comps)
+    else:
+        from dask_ml.decomposition import PCA
+
+        svd_solver = _handle_dask_ml_args(svd_solver, PCA)
+        pca_ = PCA(
+            n_components=n_comps,
+            svd_solver=svd_solver,
+            random_state=_legacy_random_state(rng),
+        )
+    return pca_.fit_transform(x), pca_
+
+
+def _fit_uncentered(
+    x: np.ndarray | CSBase | DaskArray,
+    n_comps: int,
+    *,
+    svd_solver: SvdSolver | None,
+    rng: np.random.Generator,
+) -> tuple[np.ndarray | DaskArray, _Estimator]:
+    """Fit a truncated SVD (PCA without zero-centering) and transform ``x``."""
+    if isinstance(x, DaskArray):
+        if isinstance(x._meta, CSBase):
+            msg = (
+                "`zero_center=False` is not supported for sparse Dask arrays (yet). "
+                "See <https://github.com/dask/dask-ml/issues/123>."
+            )
+            raise TypeError(msg)
+        from dask_ml.decomposition import TruncatedSVD
+
+        svd_solver = _handle_dask_ml_args(svd_solver, TruncatedSVD)
+    else:
+        from sklearn.decomposition import TruncatedSVD
+
+        svd_solver = _handle_sklearn_args(svd_solver, TruncatedSVD)
+
+    logg.debug(
+        "    without zero-centering: \n"
+        "    the explained variance does not correspond to the exact statistical definition\n"
+        "    the first component, e.g., might be heavily influenced by different means\n"
+        "    the following components often resemble the exact PCA very closely"
+    )
+    pca_ = TruncatedSVD(
+        n_components=n_comps,
+        random_state=_legacy_random_state(rng),
+        algorithm=svd_solver,
+    )
+    return pca_.fit_transform(x), pca_
 
 
 @overload
