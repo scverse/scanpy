@@ -1,136 +1,353 @@
 [build-system]
-build-backend = 'flit_core.buildapi'
-requires = [
-    'flit_core >=3.1,<4',
-    'setuptools_scm',
-    'pytoml',
-    'importlib_metadata>=0.7; python_version < "3.8"',
-    # setup.py stuff
-    'packaging',
-]
+build-backend = "hatchling.build"
+requires = [ "hatch-vcs", "hatchling" ]
 
-[tool.flit.metadata]
-module = 'scanpy'
-author = """\
-Alex Wolf, Philipp Angerer, Fidel Ramirez, Isaac Virshup, \
-Sergei Rybakov, Gokcen Eraslan, Tom White, Malte Luecken, \
-Davide Cittaro, Tobias Callies, Marius Lange, Andrés R. Muñoz-Rojas\
-"""
-# We don’t need all emails, the main authors are sufficient.
-author-email = 'f.alex.wolf@gmx.de, philipp.angerer@helmholtz-muenchen.de'
-description-file = 'README.rst'
-home-page = 'http://github.com/theislab/scanpy'
-urls = { Documentation = 'https://scanpy.readthedocs.io/' }
+[project]
+name = "scanpy"
+description = "Single-Cell Analysis in Python."
+readme = "README.md"
+license = "BSD-3-clause"
+maintainers = [
+    { name = "Ilan Gold", email = "ilan.gold@helmholtz-munich.de" },
+    { name = "Philipp Angerer", email = "phil.angerer@helmholtz-munich.de" },
+    { name = "Severin Dicks", email = "severin.dicks@scverse.org" },
+]
+authors = [
+    { name = "Adam Gayoso" },
+    { name = "Alex Wolf" },
+    { name = "Andrés R. Muñoz-Rojas" },
+    { name = "Davide Cittaro" },
+    { name = "Fidel Ramirez" },
+    { name = "Giovanni Palla" },
+    { name = "Gokcen Eraslan" },
+    { name = "Ilan Gold" },
+    { name = "Isaac Virshup" },
+    { name = "Lukas Heumos" },
+    { name = "Malte Luecken" },
+    { name = "Marius Lange" },
+    { name = "Philipp Angerer" },
+    { name = "Sergei Rybakov" },
+    { name = "Tobias Callies" },
+    { name = "Tom White" },
+]
+requires-python = ">=3.13"
 classifiers = [
-    'License :: OSI Approved :: BSD License',
-    'Development Status :: 5 - Production/Stable',
-    'Environment :: Console',
-    'Framework :: Jupyter',
-    'Intended Audience :: Developers',
-    'Intended Audience :: Science/Research',
-    'Natural Language :: English',
-    'Operating System :: MacOS :: MacOS X',
-    'Operating System :: Microsoft :: Windows',
-    'Operating System :: POSIX :: Linux',
-    'Programming Language :: Python :: 3',
-    'Programming Language :: Python :: 3.6',
-    'Programming Language :: Python :: 3.7',
-    'Topic :: Scientific/Engineering :: Bio-Informatics',
-    'Topic :: Scientific/Engineering :: Visualization',
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Framework :: Jupyter",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: BSD License",
+    "Natural Language :: English",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Topic :: Scientific/Engineering :: Visualization",
 ]
-requires-python = '>=3.6'
-requires = [
-    'anndata>=0.7.4',
-    # numpy needs a version due to #1320
-    'numpy>=1.17.0',
-    # Matplotlib 3.1 causes an error in 3d scatter plots (https://github.com/matplotlib/matplotlib/issues/14298)
-    # But matplotlib 3.0 causes one in heatmaps
-    'matplotlib>=3.1.2',
-    'pandas>=0.21',
-    'scipy>=1.4',
-    'seaborn',
-    'h5py>=2.10.0',
-    'tables',
-    'tqdm',
-    'scikit-learn>=0.21.2',
-    'statsmodels>=0.10.0rc2',
-    'patsy',
-    'networkx>=2.3',
-    'natsort',
-    'joblib',
-    'numba>=0.41.0',
-    'umap-learn>=0.3.10',
-    'legacy-api-wrap',
-    'packaging',
-    'sinfo',
-    # for getting the stable version
-    'importlib_metadata>=0.7; python_version < "3.8"',
+dynamic = [ "version" ]
+dependencies = [
+    "anndata>=0.12.14",
+    "array-api-compat",
+    "fast-array-utils[accel,sparse]>=1.5",
+    "h5py>=3.12.1",
+    "joblib",
+    "matplotlib>=3.10",
+    "natsort",
+    "networkx>=3.4",
+    "numba>=0.61.2",
+    "numpy>=2.2.5",
+    "packaging>=25",
+    "pandas>=2.3",
+    "patsy",
+    "pynndescent>=0.5.13",
+    "scikit-learn>=1.6",
+    "scipy>=1.15",
+    "scverse-misc[datasets,settings]>=0.1.6",
+    "seaborn>=0.13.2",
+    "session-info2",
+    "statsmodels>=0.14.5",
+    "tqdm",
+    "umap-learn>=0.5.12",
+    "zarr>=3.2",
+]
+urls.Bluesky = "https://bsky.app/profile/scverse.bsky.social"
+urls.Discourse = "https://discourse.scverse.org/c/help/scanpy/37"
+urls.Documentation = "https://scanpy.scverse.org/"
+urls.Homepage = "https://scanpy.org"
+urls.Source = "https://github.com/scverse/scanpy"
+urls.Twitter = "https://x.com/scverse_team"
+scripts.scanpy = "scanpy.cli:console_main"
+
+[project.optional-dependencies]
+bbknn = [ "bbknn" ]
+dask = [ "anndata[dask]", "dask[array]>=2024.10" ]
+# PCA acceleration
+dask-ml = [ "dask-ml", "scanpy[dask]" ]
+leiden = [ "igraph>=1", "leidenalg>=0.11" ]
+networkit = [ "networkit>=11.3" ]
+louvain = [ "igraph", "louvain>=0.8.2", "setuptools" ]
+magic = [ "magic-impute>=2.0.4" ]
+paga = [ "igraph" ]
+plotting = [ "colour-science" ]
+scanorama = [ "scanorama" ]
+scrublet = [ "scikit-image>=0.25" ]
+# highly_variable_genes method 'seurat_v3'
+skmisc = [ "scikit-misc>=0.5.1" ]
+illico = [ "illico>=0.6" ]
+scanpy2 = [
+    "anndata>=0.13.3",
+    "holoviews>=1.23.2",
+    "hv-anndata>=0.0.3a5",
+    "igraph>=1",
+    "matplotlib>=3.11",
+    "scanpy[illico]",
+    "scikit-misc>=0.5.1",
 ]
 
-[tool.flit.metadata.requires-extra]
-louvain = ['python-igraph', 'louvain>=0.6,!=0.6.2']
-leiden = ['python-igraph', 'leidenalg']
-bbknn = ['bbknn']
-rapids = ['cudf>=0.9', 'cuml>=0.9', 'cugraph>=0.9']
-magic = ['magic-impute>=2.0']
-skmisc = ['scikit-misc>=0.1.3']
-harmony = ['harmonypy']
-scanorama = ['scanorama']
-scrublet = ['scrublet']
+[dependency-groups]
 dev = [
-    # getting the dev version
-    'setuptools_scm',
-    'pytoml',
-    # static checking
-    'black>=20.8b1',
-    'docutils',
-]
-doc = [
-    'sphinx>=3.2',
-    'sphinx-rtd-theme>=0.3.1',
-    'sphinx-autodoc-typehints',
-    'readthedocs-sphinx-search',
-    'scanpydoc>=0.5',
-    'typing_extensions; python_version < "3.8"',  # for `Literal`
+    "scipy-stubs",     # static typing and IDE support
+    "towncrier",       # release note management
+    "types-array-api",
 ]
 test = [
-    'pytest>=4.4',
-    'pytest-nunit',
-    'dask[array]!=2.17.0',
-    'fsspec',
-    'zappy',
-    'zarr',
-    'profimp',
-    # Test the metadata while this exists: https://github.com/takluyver/flit/issues/387
-    'flit_core',
+    "jax",                          # Array API tests
+    "scanpy[dask-ml]",
+    "scanpy[dask]",
+    "scanpy[illico]",
+    "scanpy[leiden]",
+    "scanpy[networkit]",
+    "scanpy[plotting]",
+    "scanpy[scrublet]",
+    "scanpy[skmisc]",
+    { include-group = "test-min" },
+]
+docs = [
+    "ipython>=8.27",                                         # for nbsphinx code highlighting
+    "myst-nb>=1.4",
+    "myst-parser>=2",
+    "nbsphinx>=0.9",
+    "numpy>=2.4",                                            # type aliases
+    "plotly",
+    # TODO: remove necessity for being able to import doc-linked classes
+    "scanpy[dask-ml,leiden,paga,plotting,scanpy2,scrublet]",
+    "scverse-doc[full]>=0.4",
+    "scverse-misc[sphinx]>=0.1.7",
+    "sphinx>=9.1",
+    "sphinx-autodoc-typehints>=3.13.5",
+    "sphinx-exec-jupyter[holoviews]>=0.4.2",
+    "sphinx-issues>=5.0.1",
+    "sphinxcontrib-bibtex",
+]
+test-min = [
+    "dependency-groups",    # for CI scripts doctests
+    "pooch",
+    "pytest",
+    "pytest-cov",           # only for use from VS Code
+    "pytest-mock",
+    "pytest-randomly",
+    "pytest-rerunfailures",
+    "pytest-xdist[psutil]",
+    "tuna",
 ]
 
-[tool.flit.scripts]
-scanpy = 'scanpy.cli:console_main'
+[tool.hatch]
+version.source = "vcs"
+version.raw-options.version_scheme = "release-branch-semver"
+build.targets.wheel.packages = [ "src/scanpy", "src/testing" ]
 
-[tool.flit.sdist]
-exclude = [
-    'scanpy/tests',
-    'setup.py',
+[tool.ruff]
+src = [ "src" ]
+format.preview = true
+format.docstring-code-format = true
+lint.select = [
+    "B",      # Likely bugs and design issues
+    "BLE",    # Blind exception raised
+    "C4",     # Comprehensions
+    "D",      # Documentation style
+    "E",      # Error detected by Pycodestyle
+    "EM",     # Traceback-friendly error messages
+    "F",      # Errors detected by Pyflakes
+    "FBT",    # No positional boolean parameters
+    "I",      # Import sorting
+    "ICN",    # Follow import conventions
+    "ISC",    # Implicit string concatenation
+    "N",      # Naming conventions
+    "NPY",    # Numpy-specific rules
+    "PD",     # Pandas
+    "PERF",   # Performance
+    "PIE",    # Syntax simplifications
+    "PL",     # Pylint
+    "PT",     # Pytest style
+    "PTH",    # Pathlib instead of os.path
+    "PYI",    # Typing
+    "RUF",    # Miscellaneous Ruff-only lints
+    "SIM",    # Simplify control flow
+    "TC",     # Manage type checking blocks
+    "TID251", # Banned imports
+    "UP",     # Update legacy syntax
+    "W",      # Warning detected by Pycodestyle
+]
+lint.ignore = [
+    "C408",    # dict() syntax is preferrable when creating dicts for kwargs
+    "D203",    # We ban blank lines before docstrings instead of the opposite
+    "D213",    # We want multiline summaries to start on the first line, not the second
+    "D417",    # TODO: replace our current param docs reuse with this and remove it here:
+    "E262",    # E266 too many leading '#' for block comment -> Scanpy allows them for comments into sections
+    "E402",    # module level import not at top of file -> required to circumvent circular imports for Scanpys API
+    "E501",    # line too long -> we accept long comment lines; black gets rid of long code lines
+    "E741",    # allow I, O, l as variable names -> I is the identity matrix, i, j, k, l is reasonable indexing notation
+    "PLC0415", # Imports in functions are pretty important for us
+    "PLR2004", # Numbers like “2” aren’t that “magic”.
+    "PYI051",  # `Literal["..."] | str` is useful for autocompletion
+]
+# No need for docstrings for all benchmarks
+lint.per-file-ignores."benchmarks/**/*.py" = [ "D102", "D103" ]
+# Do not assign a lambda expression, use a def
+lint.per-file-ignores."src/scanpy/tools/_rank_genes_groups.py" = [ "E731" ]
+# Old and unmaintained
+lint.per-file-ignores."src/scanpy/tools/_sim.py" = [ "N" ]
+# D*: No need for docstrings for all test modules and test functions
+# PLR0913: Test may use many fixtures
+lint.per-file-ignores."tests/**/*.py" = [ "D100", "D101", "D103", "PLR0913" ]
+lint.allowed-confusables = [ "×", "–", "‘", "’", "α" ]
+lint.flake8-bugbear.extend-immutable-calls = [ "scanpy._settings.Default" ]
+lint.flake8-type-checking.exempt-modules = []
+lint.flake8-type-checking.runtime-evaluated-base-classes = [ "scverse_misc.Settings" ]
+lint.flake8-type-checking.strict = true
+lint.isort.known-first-party = [ "scanpy", "testing.scanpy" ]
+lint.isort.required-imports = [ "from __future__ import annotations" ]
+lint.pydocstyle.convention = "numpy"
+lint.pylint.max-args = 10
+lint.pylint.max-positional-args = 5
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"numba.jit".msg = "Use `fast_array_utils.numba.njit` instead"
+"numba.njit".msg = "Use `fast_array_utils.numba.njit` instead"
+"numpy.bool_".msg = "Use `np.bool` instead"
+"pandas.api.types.is_categorical_dtype".msg = "Use isinstance(s.dtype, CategoricalDtype) instead"
+"pandas.value_counts".msg = "Use pd.Series(a).value_counts() instead"
+"pytest.importorskip".msg = "Use the “@needs” decorator/mark instead"
+"scipy.sparse.csc_array".msg = """\
+    Use _compat.CSCBase or _compat.CSBase for typing/type checks and add `# noqa: TID251` when constructing\
+    """
+"scipy.sparse.csc_matrix".msg = """\
+    Use _compat.CSCBase or _compat.CSBase for typing/type checks and add `# noqa: TID251` when constructing\
+    """
+"scipy.sparse.csr_array".msg = """\
+    Use _compat.CSRBase or _compat.CSBase for typing/type checks and add `# noqa: TID251` when constructing\
+    """
+"scipy.sparse.csr_matrix".msg = """\
+    Use _compat.CSRBase or _compat.CSBase for typing/type checks and add `# noqa: TID251` when constructing\
+    """
+"scipy.sparse.issparse".msg = "Use isinstance(_, _compat.CSBase) or isinstance(_, _compat.SpBase) instead"
+"scipy.sparse.sparray".msg = "Use _compat.SpBase instead"
+"scipy.sparse.spmatrix".msg = "Use _compat.SpBase instead"
+"warnings.warn".msg = "Use `scanpy._compat.warn` instead"
+"warnings.deprecated".msg = "Use `scverse_misc.deprecated` instead"
+
+[tool.pyproject-fmt]
+indent = 4
+table_format = "short"
+expand_tables = [
+    "project.optional-dependencies",
+    "tool.ruff.lint.flake8-tidy-imports.banned-api",
 ]
 
-[tool.pytest.ini_options]
-python_files = 'test_*.py'
-testpaths = 'scanpy/tests/'
-xfail_strict = true
-nunit_attach_on = 'fail'
+[tool.pytest]
+addopts = [
+    "--import-mode=importlib",
+    "--strict-markers",
+    "--doctest-modules",
+    "-ptesting.scanpy._pytest",
+    "--pyargs",
+]
+filterwarnings = [
+    "error",
+    # Umap warns when tensorflow isn’t installed.
+    "ignore::ImportWarning:umap",
+    # matplotlib<3.10.7 uses old pyparsing APIs
+    "ignore::pyparsing.warnings.PyparsingDeprecationWarning",
+    # seaborn≤0.13.2 causes some matplotlib warnings
+    "ignore::PendingDeprecationWarning:seaborn",
+    "ignore:vert.*bool was deprecated:matplotlib.MatplotlibDeprecationWarning:seaborn",
+    # matplotlib<3.10.4 causes a Pillow warning
+    "ignore:.*Pillow:DeprecationWarning",
+    # networkx 2.x warns about scipy.sparse changes
+    "ignore:\\n*.*scipy\\.sparse array:DeprecationWarning:networkx",
+    # h5py <3.9 uses deprecated np.product
+    "ignore:.*product.*deprecated.*NumPy:DeprecationWarning",
+    # old anndata versions have this
+    "ignore:is_categorical_dtype is deprecated:FutureWarning",
+    # Ignore numba PEP 456 warning specific to ARM machines
+    "ignore:FNV hashing is not implemented in Numba.*:UserWarning",
+    # Ignore numba macOS warnings
+    "ignore:Detected unsupported threading environment:UserWarning",
+    # we want to see and eventually fix these
+    "default::numba.core.errors.NumbaPerformanceWarning",
+    # we should set init=obsm["X_pca"] or so
+    "default:.*TSNE.*random.*to.*pca:FutureWarning",
+    # igraph/networkit vs leidenalg warning
+    "ignore:The `igraph` and `networkit` implementations of leiden clustering:UserWarning",
+    # everybody uses this zarr 3 feature, including us, XArray, lots of data out there …
+    "ignore:Consolidated metadata is currently not part:UserWarning",
+    # joblib fallback to serial mode in restricted multiprocessing environments
+    "ignore:.*joblib will operate in serial mode:UserWarning",
+    # anndata≤0.13.4 accesses options deprecated in pandas 3.1
+    # (no `::anndata` module filter: `pytest.warns` re-emits warnings with module="warnings")
+    "ignore:The '(future\\.infer_string|mode\\.chained_assignment)' option is deprecated",
+    # anndata≤0.13.4 uses `inplace=True` when reading legacy zarr (fixed in scverse/anndata#2671)
+    "ignore:The inplace keyword in DataFrame\\.set_index is deprecated::anndata\\.",
+    # anndata<0.12.18 passes arguments deprecated in scverse-misc 0.1
+    "ignore:The (decorator_name|docstring_style) argument is deprecated:DeprecationWarning",
+]
+junit_family = "xunit1"
 markers = [
-    'internet: tests which rely on internet resources (enable with `--internet-tests`)',
+    "internet: tests which rely on internet resources (enable with `SCANPY_INTERNET_TESTS=include` or `only`)",
+    "gpu: tests that use a GPU (unused, required by anndata.tests.helpers)",
+    "array_api: tests that use array_api (unused, required by anndata.tests.helpers)",
 ]
+norecursedirs = [ "tests/_images" ]
+strict = true
+testpaths = [ "./tests", "./ci", "scanpy" ]
 
-[tool.coverage.run]
-source = ['scanpy']
-omit = ['*/tests/*']
+[tool.coverage]
+run.source_pkgs = [ "scanpy" ]
+run.omit = [ "src/testing/*", "tests/*" ]
+run.concurrency = [ "multiprocessing" ]
+run.data_file = "test-data/raw-coverage"
+run.patch = [ "subprocess" ]
+paths.source = [ "src", "**/site-packages" ]
+report.exclude_also = [
+    # https://github.com/numba/numba/issues/4268
+    "@([\\w.]+.)?njit.*",
+    "@deprecated.*",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+]
+xml.output = "test-data/coverage.xml"
 
-[tool.black]
-line-length = 88
-target-version = ['py36']
-skip-string-normalization = true
-exclude = '''
-/build/.*
-'''
+[tool.towncrier]
+name = "scanpy"
+package = "scanpy"
+package_dir = "src"
+directory = "docs/release-notes"
+filename = "docs/release-notes/{version}.md"
+title_format = "(v{version})=\n### {version} {{small}}`{project_date}`"
+issue_format = "{{pr}}`{issue}`"
+single_file = false
+fragment.breaking.name = "Breaking changes"  # add `!` to commit type (e.g. “feature!:”)
+fragment.chore.name = "Miscellaneous changes"
+fragment.docs.name = "Documentation"
+# Valid fragments should be a subset of conventional commit types (except for `breaking`):
+# https://github.com/commitizen/conventional-commit-types/blob/master/index.json
+# style, refactor, test, build, ci: should not go into changelog
+fragment.feat.name = "Features"
+fragment.fix.name = "Bug fixes"
+fragment.perf.name = "Performance"
+fragment.revert.name = "Revert"
