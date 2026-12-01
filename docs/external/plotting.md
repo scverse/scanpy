@@ -1,5 +1,4 @@
-## Plotting: PL
-
+# Plotting: PL
 
 ```{eval-rst}
 .. module:: scanpy.external.pl
@@ -8,7 +7,7 @@
 
 ```{eval-rst}
 .. autosummary::
-   :toctree: ../generated/
+   :toctree: generated/
 
    pl.phate
    pl.trimap

@@ -1,43 +1,89 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple, TypedDict
 
 import numpy as np
 import pandas as pd
 import scipy as sp
 from natsort import natsorted
+from scverse_misc import Deprecation, deprecated_arg
 
 from .. import logging as logg
-from .._compat import old_positionals
-from ..neighbors import Neighbors, OnFlySymMatrix
+from .._docs import doc_out_multi
+from .._utils import _doc_params, own_deprecations
+from .._utils.random import _LegacyRng
+from ..get._out import _out_dests, _set_arr, deprecated_copy
+from ..neighbors import Neighbors, OnFlySymMatrix, _diffmap_keys
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from anndata import AnnData
+    from numpy.typing import NDArray
+
+    from ..get._types import GraphAcc, MultiAcc, VecRef
 
 
-def _diffmap(adata, n_comps=15, neighbors_key=None, random_state=0):
-    start = logg.info(f"computing Diffusion Maps using {n_comps=}(=n_dcs)")
-    dpt = DPT(adata, neighbors_key=neighbors_key)
-    dpt.compute_transitions()
-    dpt.compute_eigen(n_comps=n_comps, random_state=random_state)
-    adata.obsm["X_diffmap"] = dpt.eigen_basis
-    adata.uns["diffmap_evals"] = dpt.eigen_values
-    logg.info(
-        "    finished",
-        time=start,
-        deep=(
-            "added\n"
-            "    'X_diffmap', diffmap coordinates (adata.obsm)\n"
-            "    'diffmap_evals', eigenvalues of transition matrix (adata.uns)"
-        ),
-    )
+__all__ = ["DPT", "DptOut", "DptResult", "dpt"]
 
 
-@old_positionals(
-    "n_branchings", "min_group_size", "allow_kendall_tau_shift", "neighbors_key", "copy"
+class DptResult(NamedTuple):
+    """Outputs of :func:`~scanpy.tl.dpt`.
+
+    Each is `None` if not computed:
+    `pseudotime` needs a root cell, the others need `n_branchings > 0`.
+    """
+
+    pseudotime: NDArray[np.float64] | None
+    """The pseudotime of each cell, i.e. the DPT distance to the root cell."""
+    groups: pd.Categorical | None
+    """The subgroup id (`'0'`, `'1'`, …) of each cell."""
+    order: NDArray[np.int_] | None
+    """The position of each cell in the ordering by segments and pseudotime."""
+    order_indices: NDArray[np.int_] | None
+    """The cell indices in that ordering."""
+
+
+class DptOut(TypedDict, total=False):
+    """Where a mapping `out` of :func:`~scanpy.tl.dpt` writes each output, see :class:`~scanpy.tl.DptResult`."""
+
+    pseudotime: VecRef
+    groups: VecRef
+    order: VecRef
+    order_indices: VecRef
+
+
+DPT_KINDS: DptResult = DptResult({"obs"}, {"obs"}, {"obs"}, {"obs"})
+"""Where `out` can write the outputs of `tl.dpt`."""
+
+DPT_BASES: DptResult = DptResult(
+    *(dict(obs=f"dpt_{name}") for name in DptResult._fields)  # type: ignore[arg-type]
 )
+
+
+@_doc_params(
+    out=doc_out_multi(
+        dict(
+            pseudotime="By default written to `A.obs['dpt_pseudotime']`.",
+            groups="By default written to `A.obs['dpt_groups']`.",
+            order="By default written to `A.obs['dpt_order']`.",
+            order_indices="By default written to `A.obs['dpt_order_indices']`.",
+        ),
+        example="{'pseudotime': A.obs['pt']}",
+        returns=":class:`~scanpy.tl.DptResult`",
+        uns=True,
+        primary=False,
+    )
+)
+@deprecated_arg(
+    "neighbors_key",
+    Deprecation(
+        "1.13.0",
+        "It’s only used to compute a missing diffusion map: "
+        "run `tl.diffmap(adata, use=...)` first instead.",
+    ),
+)
+@deprecated_copy
 def dpt(
     adata: AnnData,
     n_dcs: int = 10,
@@ -45,9 +91,12 @@ def dpt(
     n_branchings: int = 0,
     min_group_size: float = 0.01,
     allow_kendall_tau_shift: bool = True,
+    use: MultiAcc | str | None = None,
+    out: DptOut | bool = False,
+    # deprecated
     neighbors_key: str | None = None,
     copy: bool = False,
-) -> AnnData | None:
+) -> AnnData | DptResult | None:
     """Infer progression of cells through geodesic distance along the graph :cite:p:`Haghverdi2016,Wolf2019`.
 
     Reconstruct the progression of a biological process from snapshot
@@ -76,6 +125,8 @@ def dpt(
     you need to pass ``n_comps=10`` in :func:`~scanpy.tl.diffmap` in order
     to exactly reproduce previous :func:`~scanpy.tl.dpt` results.
 
+    .. array-support:: tl.dpt
+
     Parameters
     ----------
     adata
@@ -101,13 +152,21 @@ def dpt(
         .obsp[.uns[neighbors_key]['connectivities_key']] and
         .obsp[.uns[neighbors_key]['distances_key']] for connectivities and distances,
         respectively.
+    use
+        Where :func:`~scanpy.tl.diffmap` wrote its results, i.e. the `out` passed to it,
+        e.g. `A.obsm['k']` (with its `.uns` entry `'k'`).
+        If :data:`None`, the default places.
+    {out}
     copy
         Copy instance before computation and return a copy.
         Otherwise, perform computation inplace and return `None`.
 
     Returns
     -------
-    Returns `None` if `copy=False`, else returns an `AnnData` object. Sets the following fields (If `n_branchings==0`, no field `adata.obs['dpt_groups']` will be written):
+    Returns the outputs as a :class:`~scanpy.tl.DptResult` if `out=True`
+    (without the `.uns` entries), else `None`.
+    By default sets the following fields (see `out` for others;
+    if `n_branchings==0`, only `adata.obs['dpt_pseudotime']` and `adata.uns['iroot']` are written):
 
     `adata.obs['dpt_pseudotime']` : :class:`pandas.Series` (dtype `float`)
         Array of dim (number of samples) that stores the pseudotime of each
@@ -116,20 +175,29 @@ def dpt(
         Array of dim (number of samples) that stores the subgroup id ('0',
         '1', ...) for each cell. The groups  typically correspond to
         'progenitor cells', 'undecided cells' or 'branches' of a process.
+    `adata.obs['dpt_order']`, `adata.obs['dpt_order_indices']` : :class:`pandas.Series` (dtype `int`)
+        The ordering of cells by segment and pseudotime, and its inverse.
+    `adata.uns['dpt_changepoints']`, `adata.uns['dpt_grouptips']` : :class:`numpy.ndarray`
+        The change points separating segments in that ordering, and the tip cells of segments.
+    `adata.uns['iroot']` : :class:`int`
+        The root cell’s index, which might have changed (e.g. when subsampling).
 
     Notes
     -----
     The tool is similar to the R package `destiny` of :cite:t:`Angerer2015`.
 
     """
+    dests = _out_dests(
+        out,
+        None,
+        dests=lambda _: DPT_BASES,
+        kinds=DPT_KINDS,
+        uns=True,
+        default="dpt",
+        primary=False,
+    )
     # standard errors, warnings etc.
-    adata = adata.copy() if copy else adata
 
-    if neighbors_key is None:
-        neighbors_key = "neighbors"
-    if neighbors_key not in adata.uns:
-        msg = "You need to run `pp.neighbors` and `tl.diffmap` first."
-        raise ValueError(msg)
     if "iroot" not in adata.uns and "xroot" not in adata.var:
         logg.warning(
             "No root cell found. To compute pseudotime, pass the index or "
@@ -137,12 +205,18 @@ def dpt(
             "    adata.uns['iroot'] = root_cell_index\n"
             "    adata.var['xroot'] = adata[root_cell_name, :].X"
         )
-    if "X_diffmap" not in adata.obsm:
+    if use is None and not _diffmap_keys(adata, None):
+        if (neighbors_key or "neighbors") not in adata.uns:
+            msg = "You need to run `pp.neighbors` and `tl.diffmap` first."
+            raise ValueError(msg)
         logg.warning(
             "Trying to run `tl.dpt` without prior call of `tl.diffmap`. "
             "Falling back to `tl.diffmap` with default parameters."
         )
-        _diffmap(adata, neighbors_key=neighbors_key)
+        from ._diffmap import diffmap
+
+        with own_deprecations():
+            diffmap(adata, neighbors_key=neighbors_key, rng=_LegacyRng(0))
     # start with the actual computation
     dpt = DPT(
         adata,
@@ -151,33 +225,43 @@ def dpt(
         n_branchings=n_branchings,
         allow_kendall_tau_shift=allow_kendall_tau_shift,
         neighbors_key=neighbors_key,
+        diffmap=use,
     )
     start = logg.info(f"computing Diffusion Pseudotime using {n_dcs=}")
     if n_branchings > 1:
         logg.info("    this uses a hierarchical implementation")
+    pseudotime = groups = order = order_indices = None
+    uns = {}
     if dpt.iroot is not None:
         dpt._set_pseudotime()  # pseudotimes are distances from root point
-        adata.uns["iroot"] = (
-            dpt.iroot
-        )  # update iroot, might have changed when subsampling, for example
-        adata.obs["dpt_pseudotime"] = dpt.pseudotime
+        if dests is not True:
+            # update iroot, might have changed when subsampling, for example
+            adata.uns["iroot"] = dpt.iroot
+        pseudotime = dpt.pseudotime
     # detect branchings and partition the data into segments
     if n_branchings > 0:
         dpt.branchings_segments()
-        adata.obs["dpt_groups"] = pd.Categorical(
+        groups = pd.Categorical(
             values=dpt.segs_names.astype("U"),
             categories=natsorted(np.array(dpt.segs_names_unique).astype("U")),
         )
         # the "change points" separate segments in the ordering above
-        adata.uns["dpt_changepoints"] = dpt.changepoints
+        uns["changepoints"] = dpt.changepoints
         # the tip points of segments
-        adata.uns["dpt_grouptips"] = dpt.segs_tips
+        uns["grouptips"] = dpt.segs_tips
         # the ordering according to segments and pseudotime
-        ordering_id = np.zeros(adata.n_obs, dtype=int)
+        order = np.zeros(adata.n_obs, dtype=int)
         for count, idx in enumerate(dpt.indices):
-            ordering_id[idx] = count
-        adata.obs["dpt_order"] = ordering_id
-        adata.obs["dpt_order_indices"] = dpt.indices
+            order[idx] = count
+        order_indices = dpt.indices
+    vals = DptResult(pseudotime, groups, order, order_indices)
+    if dests is not True:
+        uns_key, dests = dests
+        for val, dest in zip(vals, dests, strict=True):
+            if val is not None and dest is not None:  # skip what wasn’t computed
+                _set_arr(adata, val, **dest)
+        for name, val in uns.items():
+            adata.uns[f"{uns_key}_{name}"] = val
     logg.info(
         "    finished",
         time=start,
@@ -196,7 +280,7 @@ def dpt(
             )
         ),
     )
-    return adata if copy else None
+    return vals if dests is True else None
 
 
 class DPT(Neighbors):
@@ -210,18 +294,24 @@ class DPT(Neighbors):
         min_group_size: float = 0.01,
         n_branchings: int = 0,
         allow_kendall_tau_shift: bool = False,
+        use: GraphAcc | str | None = None,
         neighbors_key: str | None = None,
+        diffmap: MultiAcc | str | None = None,
     ):
-        super().__init__(adata, n_dcs=n_dcs, neighbors_key=neighbors_key)
-        self.flavor = "haghverdi16"
+        with own_deprecations():  # callers handle `neighbors_key`’s deprecation
+            super().__init__(
+                adata,
+                n_dcs=n_dcs,
+                use=use,
+                neighbors_key=neighbors_key,
+                diffmap=diffmap,
+            )
         self.n_branchings = n_branchings
         self.min_group_size = (
             min_group_size
             if min_group_size >= 1
             else int(min_group_size * self._adata.shape[0])
         )
-        self.passed_adata = adata  # just for debugging purposes
-        self.choose_largest_segment = False
         self.allow_kendall_tau_shift = allow_kendall_tau_shift
 
     def branchings_segments(self):
@@ -287,18 +377,11 @@ class DPT(Neighbors):
         # which can be highly non-linear in the original space
         #
         # let us define the tips of the whole data set
-        if False:  # this is safe, but not compatible with on-the-fly computation
-            tips_all = np.array(
-                np.unravel_index(
-                    np.argmax(self.distances_dpt), self.distances_dpt.shape
-                )
-            )
+        if self.iroot is not None:
+            tip_0 = np.argmax(self.distances_dpt[self.iroot])
         else:
-            if self.iroot is not None:
-                tip_0 = np.argmax(self.distances_dpt[self.iroot])
-            else:
-                tip_0 = np.argmax(self.distances_dpt[0])
-            tips_all = np.array([tip_0, np.argmax(self.distances_dpt[tip_0])])
+            tip_0 = np.argmax(self.distances_dpt[0])
+        tips_all = np.array([tip_0, np.argmax(self.distances_dpt[tip_0])])
         # we keep a list of the tips of each segment
         segs_tips = [tips_all]
         segs_connects = [[]]
@@ -343,39 +426,6 @@ class DPT(Neighbors):
         self.segs_adjacency = self.segs_adjacency.tocsr()
         self.segs_connects = self.segs_connects.tocsr()
 
-    def check_adjacency(self):
-        n_edges_per_seg = np.sum(self.segs_adjacency > 0, axis=1).A1
-        for n_edges in range(1, np.max(n_edges_per_seg) + 1):
-            for iseg in range(self.segs_adjacency.shape[0]):
-                if n_edges_per_seg[iseg] == n_edges:
-                    neighbor_segs = (  # noqa: F841  TODO Evaluate whether to assign the variable or not
-                        self.segs_adjacency[iseg].todense().A1
-                    )
-                    closest_points_other_segs = [
-                        seg[np.argmin(self.distances_dpt[self.segs_tips[iseg][0], seg])]
-                        for seg in self.segs
-                    ]
-                    seg = self.segs[iseg]
-                    closest_points_in_segs = [
-                        seg[np.argmin(self.distances_dpt[tips[0], seg])]
-                        for tips in self.segs_tips
-                    ]
-                    distance_segs = [
-                        self.distances_dpt[closest_points_other_segs[ipoint], point]
-                        for ipoint, point in enumerate(closest_points_in_segs)
-                    ]
-                    # exclude the first point, the segment itself
-                    closest_segs = np.argsort(distance_segs)[1 : n_edges + 1]
-                    # update adjacency matrix within the loop!
-                    # self.segs_adjacency[iseg, neighbor_segs > 0] = 0
-                    # self.segs_adjacency[iseg, closest_segs] = np.array(distance_segs)[closest_segs]
-                    # self.segs_adjacency[neighbor_segs > 0, iseg] = 0
-                    # self.segs_adjacency[closest_segs, iseg] = np.array(distance_segs)[closest_segs].reshape(len(closest_segs), 1)
-                    # n_edges_per_seg = np.sum(self.segs_adjacency > 0, axis=1).A1
-                    print(iseg, distance_segs, closest_segs)
-                    # print(self.segs_adjacency)
-        # self.segs_adjacency.eliminate_zeros()
-
     def select_segment(self, segs, segs_tips, segs_undecided) -> tuple[int, int]:
         """Out of a list of line segments, choose segment that has the most distant second data point.
 
@@ -398,37 +448,19 @@ class DPT(Neighbors):
                 continue
             # restrict distance matrix to points in segment
             if not isinstance(self.distances_dpt, OnFlySymMatrix):
-                Dseg = self.distances_dpt[np.ix_(seg, seg)]
+                d_seg = self.distances_dpt[np.ix_(seg, seg)]
             else:
-                Dseg = self.distances_dpt.restrict(seg)
-            third_maximizer = None
-            if segs_undecided[iseg]:
-                # check that none of our tips "connects" with a tip of the
-                # other segments
-                for jseg in range(len(segs)):
-                    if jseg != iseg:
-                        # take the inner tip, the "second tip" of the segment
-                        for itip in range(2):
-                            if (
-                                self.distances_dpt[
-                                    segs_tips[jseg][1], segs_tips[iseg][itip]
-                                ]
-                                < 0.5
-                                * self.distances_dpt[
-                                    segs_tips[iseg][~itip], segs_tips[iseg][itip]
-                                ]
-                            ):
-                                # logg.debug(
-                                #     '    group', iseg, 'with tip', segs_tips[iseg][itip],
-                                #     'connects with', jseg, 'with tip', segs_tips[jseg][1],
-                                # )
-                                # logg.debug('    do not use the tip for "triangulation"')
-                                third_maximizer = itip
+                d_seg = self.distances_dpt.restrict(seg)
+            third_maximizer = (
+                self._find_third_maximizer(segs, segs_tips, iseg)
+                if segs_undecided[iseg]
+                else None
+            )
             # map the global position to the position within the segment
             tips = [np.where(allindices[seg] == tip)[0][0] for tip in segs_tips[iseg]]
             # find the third point on the segment that has maximal
             # added distance from the two tip points
-            dseg = Dseg[tips[0]] + Dseg[tips[1]]
+            dseg = d_seg[tips[0]] + d_seg[tips[1]]
             if not np.isfinite(dseg).any():
                 continue
             # add this point to tips, it's a third tip, we store it at the first
@@ -436,27 +468,23 @@ class DPT(Neighbors):
             third_tip = np.argmax(dseg)
             if third_maximizer is not None:
                 # find a fourth point that has maximal distance to all three
-                dseg += Dseg[third_tip]
+                dseg += d_seg[third_tip]
                 fourth_tip = np.argmax(dseg)
                 if fourth_tip != tips[0] and fourth_tip != third_tip:
                     tips[1] = fourth_tip
-                    dseg -= Dseg[tips[1]]
+                    dseg -= d_seg[tips[1]]
                 else:
-                    dseg -= Dseg[third_tip]
+                    dseg -= d_seg[third_tip]
             tips3 = np.append(tips, third_tip)
             # compute the score as ratio of the added distance to the third tip,
             # to what it would be if it were on the straight line between the
             # two first tips, given by Dseg[tips[:2]]
             # if we did not normalize, there would be a danger of simply
             # assigning the highest score to the longest segment
-            score = dseg[tips3[2]] / Dseg[tips3[0], tips3[1]]
-            score = (
-                len(seg) if self.choose_largest_segment else score
-            )  # simply the number of points
+            score = dseg[tips3[2]] / d_seg[tips3[0], tips3[1]]
             logg.debug(
-                f"    group {iseg} score {score} n_points {len(seg)} " + "(too small)"
-                if len(seg) < self.min_group_size
-                else "",
+                f"    group {iseg} score {score} n_points {len(seg)}"
+                f"{' (too small)' if len(seg) < self.min_group_size else ''}"
             )
             if len(seg) <= self.min_group_size:
                 score = 0
@@ -468,6 +496,30 @@ class DPT(Neighbors):
             return -1, None
         tips3 = scores_tips[iseg, 1:].astype(int)
         return iseg, tips3
+
+    def _find_third_maximizer(self, segs, segs_tips, iseg: int) -> int | None:
+        """Find the tip of segment `iseg` that "connects" with a tip of another segment."""
+        third_maximizer = None
+        # check that none of our tips "connects" with a tip of the
+        # other segments
+        for jseg in range(len(segs)):
+            if jseg != iseg:
+                # take the inner tip, the "second tip" of the segment
+                for itip in range(2):
+                    if (
+                        self.distances_dpt[segs_tips[jseg][1], segs_tips[iseg][itip]]
+                        < 0.5
+                        * self.distances_dpt[
+                            segs_tips[iseg][~itip], segs_tips[iseg][itip]
+                        ]
+                    ):
+                        # logg.debug(
+                        #     '    group', iseg, 'with tip', segs_tips[iseg][itip],
+                        #     'connects with', jseg, 'with tip', segs_tips[jseg][1],
+                        # )
+                        # logg.debug('    do not use the tip for "triangulation"')
+                        third_maximizer = itip
+        return third_maximizer
 
     def postprocess_segments(self):
         """Convert the format of the segment class members."""
@@ -518,7 +570,7 @@ class DPT(Neighbors):
         changepoints = np.arange(indices.size - 1)[np.diff(segs_names) == 1] + 1
         if self.iroot is not None:
             pseudotime = self.pseudotime[indices]
-            for iseg, seg in enumerate(self.segs):
+            for seg in self.segs:
                 # only consider one segment, it's already ordered by segment
                 seg_sorted = seg[indices]
                 # consider the pseudotime on this segment and sort them
@@ -562,14 +614,14 @@ class DPT(Neighbors):
         seg = segs[iseg]
         # restrict distance matrix to points in segment
         if not isinstance(self.distances_dpt, OnFlySymMatrix):
-            Dseg = self.distances_dpt[np.ix_(seg, seg)]
+            d_seg = self.distances_dpt[np.ix_(seg, seg)]
         else:
-            Dseg = self.distances_dpt.restrict(seg)
+            d_seg = self.distances_dpt.restrict(seg)
         # given the three tip points and the distance matrix detect the
         # branching on the segment, return the list ssegs of segments that
         # are defined by splitting this segment
-        result = self._detect_branching(Dseg, tips3, seg)
-        ssegs, ssegs_tips, ssegs_adjacency, ssegs_connects, trunk = result
+        result = self._detect_branching(d_seg, tips3, seg)
+        ssegs, ssegs_tips, _ssegs_adjacency, ssegs_connects, trunk = result
         # map back to global indices
         for iseg_new, seg_new in enumerate(ssegs):
             ssegs[iseg_new] = seg[seg_new]
@@ -593,161 +645,37 @@ class DPT(Neighbors):
         # correct edges in adjacency matrix
         n_add = len(ssegs) - 1
         prev_connecting_segments = segs_adjacency[iseg].copy()
-        if self.flavor == "haghverdi16":
-            segs_adjacency += [[iseg] for i in range(n_add)]
-            segs_connects += [
-                seg_connects
-                for iseg, seg_connects in enumerate(ssegs_connects)
-                if iseg != trunk
-            ]
-            # TODO Evaluate whether to assign the variable or not
-            prev_connecting_points = segs_connects[iseg]  # noqa: F841
-            for jseg_cnt, jseg in enumerate(prev_connecting_segments):
-                iseg_cnt = 0
-                for iseg_new, seg_new in enumerate(ssegs):
-                    if iseg_new != trunk:
-                        pos = segs_adjacency[jseg].index(iseg)
-                        connection_to_iseg = segs_connects[jseg][pos]
-                        if connection_to_iseg in seg_new:
-                            kseg = len(segs) - n_add + iseg_cnt
-                            segs_adjacency[jseg][pos] = kseg
-                            pos_2 = segs_adjacency[iseg].index(jseg)
-                            segs_adjacency[iseg].pop(pos_2)
-                            idx = segs_connects[iseg].pop(pos_2)
-                            segs_adjacency[kseg].append(jseg)
-                            segs_connects[kseg].append(idx)
-                            break
-                        iseg_cnt += 1
-            segs_adjacency[iseg] += list(
-                range(len(segs_adjacency) - n_add, len(segs_adjacency))
-            )
-            segs_connects[iseg] += ssegs_connects[trunk]
-        else:
-            import networkx as nx
-
-            segs_adjacency += [[] for i in range(n_add)]
-            segs_connects += [[] for i in range(n_add)]
-            kseg_list = [iseg] + list(range(len(segs) - n_add, len(segs)))
-            for jseg in prev_connecting_segments:
-                pos = segs_adjacency[jseg].index(iseg)
-                distances = []
-                closest_points_in_jseg = []
-                closest_points_in_kseg = []
-                for kseg in kseg_list:
-                    reference_point_in_k = segs_tips[kseg][0]
-                    closest_points_in_jseg.append(
-                        segs[jseg][
-                            np.argmin(
-                                self.distances_dpt[reference_point_in_k, segs[jseg]]
-                            )
-                        ]
-                    )
-                    # do not use the tip in the large segment j, instead, use the closest point
-                    reference_point_in_j = closest_points_in_jseg[
-                        -1
-                    ]  # segs_tips[jseg][0]
-                    closest_points_in_kseg.append(
-                        segs[kseg][
-                            np.argmin(
-                                self.distances_dpt[reference_point_in_j, segs[kseg]]
-                            )
-                        ]
-                    )
-                    distances.append(
-                        self.distances_dpt[
-                            closest_points_in_jseg[-1], closest_points_in_kseg[-1]
-                        ]
-                    )
-                    # print(jseg, '(', segs_tips[jseg][0], closest_points_in_jseg[-1], ')',
-                    #       kseg, '(', segs_tips[kseg][0], closest_points_in_kseg[-1], ') :', distances[-1])
-                idx = np.argmin(distances)
-                kseg_min = kseg_list[idx]
-                segs_adjacency[jseg][pos] = kseg_min
-                segs_connects[jseg][pos] = closest_points_in_kseg[idx]
-                pos_2 = segs_adjacency[iseg].index(jseg)
-                segs_adjacency[iseg].pop(pos_2)
-                segs_connects[iseg].pop(pos_2)
-                segs_adjacency[kseg_min].append(jseg)
-                segs_connects[kseg_min].append(closest_points_in_jseg[idx])
-            # if we split two clusters, we need to check whether the new segments connect to any of the other
-            # old segments
-            # if not, we add a link between the new segments, if yes, we add two links to connect them at the
-            # correct old segments
-            do_not_attach_kseg = False
-            for kseg in kseg_list:
-                distances = []
-                closest_points_in_jseg = []
-                closest_points_in_kseg = []
-                jseg_list = [
-                    jseg
-                    for jseg in range(len(segs))
-                    if jseg != kseg and jseg not in prev_connecting_segments
-                ]
-                for jseg in jseg_list:
-                    reference_point_in_k = segs_tips[kseg][0]
-                    closest_points_in_jseg.append(
-                        segs[jseg][
-                            np.argmin(
-                                self.distances_dpt[reference_point_in_k, segs[jseg]]
-                            )
-                        ]
-                    )
-                    # do not use the tip in the large segment j, instead, use the closest point
-                    reference_point_in_j = closest_points_in_jseg[
-                        -1
-                    ]  # segs_tips[jseg][0]
-                    closest_points_in_kseg.append(
-                        segs[kseg][
-                            np.argmin(
-                                self.distances_dpt[reference_point_in_j, segs[kseg]]
-                            )
-                        ]
-                    )
-                    distances.append(
-                        self.distances_dpt[
-                            closest_points_in_jseg[-1], closest_points_in_kseg[-1]
-                        ]
-                    )
-                idx = np.argmin(distances)
-                jseg_min = jseg_list[idx]
-                if jseg_min not in kseg_list:
-                    segs_adjacency_sparse = sp.sparse.lil_matrix(
-                        (len(segs), len(segs)), dtype=float
-                    )
-                    for i, seg_adjacency in enumerate(segs_adjacency):
-                        segs_adjacency_sparse[i, seg_adjacency] = 1
-                    G = nx.Graph(segs_adjacency_sparse)
-                    paths_all = nx.single_source_dijkstra_path(G, source=kseg)
-                    if jseg_min not in paths_all:
-                        segs_adjacency[jseg_min].append(kseg)
-                        segs_connects[jseg_min].append(closest_points_in_kseg[idx])
-                        segs_adjacency[kseg].append(jseg_min)
-                        segs_connects[kseg].append(closest_points_in_jseg[idx])
-                        logg.debug(f"    attaching new segment {kseg} at {jseg_min}")
-                        # if we split the cluster, we should not attach kseg
-                        do_not_attach_kseg = True
-                    else:
-                        logg.debug(
-                            f"    cannot attach new segment {kseg} at {jseg_min} "
-                            "(would produce cycle)"
-                        )
-                        if kseg != kseg_list[-1]:
-                            logg.debug("        continue")
-                            continue
-                        else:
-                            logg.debug("        do not add another link")
-                            break
-                if jseg_min in kseg_list and not do_not_attach_kseg:
-                    segs_adjacency[jseg_min].append(kseg)
-                    segs_connects[jseg_min].append(closest_points_in_kseg[idx])
-                    segs_adjacency[kseg].append(jseg_min)
-                    segs_connects[kseg].append(closest_points_in_jseg[idx])
-                    break
+        segs_adjacency += [[iseg] for i in range(n_add)]
+        segs_connects += [
+            seg_connects
+            for iseg, seg_connects in enumerate(ssegs_connects)
+            if iseg != trunk
+        ]
+        for jseg in prev_connecting_segments:
+            iseg_cnt = 0
+            for iseg_new, seg_new in enumerate(ssegs):
+                if iseg_new != trunk:
+                    pos = segs_adjacency[jseg].index(iseg)
+                    connection_to_iseg = segs_connects[jseg][pos]
+                    if connection_to_iseg in seg_new:
+                        kseg = len(segs) - n_add + iseg_cnt
+                        segs_adjacency[jseg][pos] = kseg
+                        pos_2 = segs_adjacency[iseg].index(jseg)
+                        segs_adjacency[iseg].pop(pos_2)
+                        idx = segs_connects[iseg].pop(pos_2)
+                        segs_adjacency[kseg].append(jseg)
+                        segs_connects[kseg].append(idx)
+                        break
+                    iseg_cnt += 1
+        segs_adjacency[iseg] += list(
+            range(len(segs_adjacency) - n_add, len(segs_adjacency))
+        )
+        segs_connects[iseg] += ssegs_connects[trunk]
         segs_undecided += [False for i in range(n_add)]
 
     def _detect_branching(
         self,
-        Dseg: np.ndarray,
+        d_seg: np.ndarray,
         tips: np.ndarray,
         seg_reference=None,
     ) -> tuple[
@@ -786,32 +714,24 @@ class DPT(Neighbors):
             ?
 
         """
-        if self.flavor == "haghverdi16":
-            ssegs = self._detect_branching_single_haghverdi16(Dseg, tips)
-        elif self.flavor == "wolf17_tri":
-            ssegs = self._detect_branching_single_wolf17_tri(Dseg, tips)
-        elif self.flavor == "wolf17_bi" or self.flavor == "wolf17_bi_un":
-            ssegs = self._detect_branching_single_wolf17_bi(Dseg, tips)
-        else:
-            msg = '`flavor` needs to be in {"haghverdi16", "wolf17_tri", "wolf17_bi"}.'
-            raise ValueError(msg)
+        ssegs = self._detect_branching_single_haghverdi16(d_seg, tips)
         # make sure that each data point has a unique association with a segment
-        masks = np.zeros((len(ssegs), Dseg.shape[0]), dtype=bool)
+        masks = np.zeros((len(ssegs), d_seg.shape[0]), dtype=bool)
         for iseg, seg in enumerate(ssegs):
             masks[iseg][seg] = True
         nonunique = np.sum(masks, axis=0) > 1
         ssegs = []
-        for iseg, mask in enumerate(masks):
+        for mask in masks:
             mask[nonunique] = False
-            ssegs.append(np.arange(Dseg.shape[0], dtype=int)[mask])
+            ssegs.append(np.arange(d_seg.shape[0], dtype=int)[mask])
         # compute new tips within new segments
         ssegs_tips = []
         for inewseg, newseg in enumerate(ssegs):
             if len(np.flatnonzero(newseg)) <= 1:
                 logg.warning(f"detected group with only {np.flatnonzero(newseg)} cells")
-            secondtip = newseg[np.argmax(Dseg[tips[inewseg]][newseg])]
+            secondtip = newseg[np.argmax(d_seg[tips[inewseg]][newseg])]
             ssegs_tips.append([tips[inewseg], secondtip])
-        undecided_cells = np.arange(Dseg.shape[0], dtype=int)[nonunique]
+        undecided_cells = np.arange(d_seg.shape[0], dtype=int)[nonunique]
         if len(undecided_cells) > 0:
             ssegs.append(undecided_cells)
             # establish the connecting points with the other segments
@@ -820,23 +740,23 @@ class DPT(Neighbors):
                 reference_point = newseg_tips[0]
                 # closest cell to the new segment within undecided cells
                 closest_cell = undecided_cells[
-                    np.argmin(Dseg[reference_point][undecided_cells])
+                    np.argmin(d_seg[reference_point][undecided_cells])
                 ]
                 ssegs_connects[inewseg].append(closest_cell)
                 # closest cell to the undecided cells within new segment
                 closest_cell = ssegs[inewseg][
-                    np.argmin(Dseg[closest_cell][ssegs[inewseg]])
+                    np.argmin(d_seg[closest_cell][ssegs[inewseg]])
                 ]
                 ssegs_connects[-1].append(closest_cell)
             # also compute tips for the undecided cells
             tip_0 = undecided_cells[
-                np.argmax(Dseg[undecided_cells[0]][undecided_cells])
+                np.argmax(d_seg[undecided_cells[0]][undecided_cells])
             ]
-            tip_1 = undecided_cells[np.argmax(Dseg[tip_0][undecided_cells])]
+            tip_1 = undecided_cells[np.argmax(d_seg[tip_0][undecided_cells])]
             ssegs_tips.append([tip_0, tip_1])
             ssegs_adjacency = [[3], [3], [3], [0, 1, 2]]
             trunk = 3
-        elif len(ssegs) == 3:
+        else:
             reference_point = np.zeros(3, dtype=int)
             reference_point[0] = ssegs_tips[0][0]
             reference_point[1] = ssegs_tips[1][0]
@@ -846,35 +766,35 @@ class DPT(Neighbors):
             # here it's possible to use the more symmetric procedure
             # shouldn't make much of a difference
             closest_points[0, 1] = ssegs[1][
-                np.argmin(Dseg[reference_point[0]][ssegs[1]])
+                np.argmin(d_seg[reference_point[0]][ssegs[1]])
             ]
             closest_points[1, 0] = ssegs[0][
-                np.argmin(Dseg[reference_point[1]][ssegs[0]])
+                np.argmin(d_seg[reference_point[1]][ssegs[0]])
             ]
             closest_points[0, 2] = ssegs[2][
-                np.argmin(Dseg[reference_point[0]][ssegs[2]])
+                np.argmin(d_seg[reference_point[0]][ssegs[2]])
             ]
             closest_points[2, 0] = ssegs[0][
-                np.argmin(Dseg[reference_point[2]][ssegs[0]])
+                np.argmin(d_seg[reference_point[2]][ssegs[0]])
             ]
             closest_points[1, 2] = ssegs[2][
-                np.argmin(Dseg[reference_point[1]][ssegs[2]])
+                np.argmin(d_seg[reference_point[1]][ssegs[2]])
             ]
             closest_points[2, 1] = ssegs[1][
-                np.argmin(Dseg[reference_point[2]][ssegs[1]])
+                np.argmin(d_seg[reference_point[2]][ssegs[1]])
             ]
             added_dist = np.zeros(3)
             added_dist[0] = (
-                Dseg[closest_points[1, 0], closest_points[0, 1]]
-                + Dseg[closest_points[2, 0], closest_points[0, 2]]
+                d_seg[closest_points[1, 0], closest_points[0, 1]]
+                + d_seg[closest_points[2, 0], closest_points[0, 2]]
             )
             added_dist[1] = (
-                Dseg[closest_points[0, 1], closest_points[1, 0]]
-                + Dseg[closest_points[2, 1], closest_points[1, 2]]
+                d_seg[closest_points[0, 1], closest_points[1, 0]]
+                + d_seg[closest_points[2, 1], closest_points[1, 2]]
             )
             added_dist[2] = (
-                Dseg[closest_points[1, 2], closest_points[2, 1]]
-                + Dseg[closest_points[0, 2], closest_points[2, 0]]
+                d_seg[closest_points[1, 2], closest_points[2, 1]]
+                + d_seg[closest_points[0, 2], closest_points[2, 0]]
             )
             trunk = np.argmin(added_dist)
             ssegs_adjacency = [
@@ -887,68 +807,24 @@ class DPT(Neighbors):
                 else [closest_points[trunk, j] for j in range(3) if j != trunk]
                 for i in range(3)
             ]
-        else:
-            trunk = 0
-            ssegs_adjacency = [[1], [0]]
-            reference_point_in_0 = ssegs_tips[0][0]
-            closest_point_in_1 = ssegs[1][
-                np.argmin(Dseg[reference_point_in_0][ssegs[1]])
-            ]
-            reference_point_in_1 = closest_point_in_1  # ssegs_tips[1][0]
-            closest_point_in_0 = ssegs[0][
-                np.argmin(Dseg[reference_point_in_1][ssegs[0]])
-            ]
-            ssegs_connects = [[closest_point_in_1], [closest_point_in_0]]
         return ssegs, ssegs_tips, ssegs_adjacency, ssegs_connects, trunk
 
-    def _detect_branching_single_haghverdi16(self, Dseg, tips):
+    def _detect_branching_single_haghverdi16(self, d_seg, tips):
         """Detect branching on given segment."""
-        # compute branchings using different starting points the first index of
-        # tips is the starting point for the other two, the order does not
-        # matter
-        ssegs = []
         # permutations of tip cells
         ps = [
             [0, 1, 2],  # start by computing distances from the first tip
             [1, 2, 0],  #             -"-                       second tip
             [2, 0, 1],  #             -"-                       third tip
         ]
-        for i, p in enumerate(ps):
-            ssegs.append(self.__detect_branching_haghverdi16(Dseg, tips[p]))
-        return ssegs
 
-    def _detect_branching_single_wolf17_tri(self, Dseg, tips):
-        # all pairwise distances
-        dist_from_0 = Dseg[tips[0]]
-        dist_from_1 = Dseg[tips[1]]
-        dist_from_2 = Dseg[tips[2]]
-        closer_to_0_than_to_1 = dist_from_0 < dist_from_1
-        closer_to_0_than_to_2 = dist_from_0 < dist_from_2
-        closer_to_1_than_to_2 = dist_from_1 < dist_from_2
-        masks = np.zeros((2, Dseg.shape[0]), dtype=bool)
-        masks[0] = closer_to_0_than_to_1
-        masks[1] = closer_to_0_than_to_2
-        segment_0 = np.sum(masks, axis=0) == 2
-        masks = np.zeros((2, Dseg.shape[0]), dtype=bool)
-        masks[0] = ~closer_to_0_than_to_1
-        masks[1] = closer_to_1_than_to_2
-        segment_1 = np.sum(masks, axis=0) == 2
-        masks = np.zeros((2, Dseg.shape[0]), dtype=bool)
-        masks[0] = ~closer_to_0_than_to_2
-        masks[1] = ~closer_to_1_than_to_2
-        segment_2 = np.sum(masks, axis=0) == 2
-        ssegs = [segment_0, segment_1, segment_2]
-        return ssegs
-
-    def _detect_branching_single_wolf17_bi(self, Dseg, tips):
-        dist_from_0 = Dseg[tips[0]]
-        dist_from_1 = Dseg[tips[1]]
-        closer_to_0_than_to_1 = dist_from_0 < dist_from_1
-        ssegs = [closer_to_0_than_to_1, ~closer_to_0_than_to_1]
-        return ssegs
+        # compute branchings using different starting points the first index of
+        # tips is the starting point for the other two, the order does not
+        # matter
+        return [self.__detect_branching_haghverdi16(d_seg, tips[p]) for p in ps]
 
     def __detect_branching_haghverdi16(
-        self, Dseg: np.ndarray, tips: np.ndarray
+        self, d_seg: np.ndarray, tips: np.ndarray
     ) -> np.ndarray:
         """Detect branching on given segment.
 
@@ -959,8 +835,8 @@ class DPT(Neighbors):
 
         Parameters
         ----------
-        Dseg
-            Dchosen distance matrix restricted to segment.
+        d_seg
+            Chosen distance matrix restricted to segment.
         tips
             The three tip points. They form a 'triangle' that contains the data.
 
@@ -971,27 +847,12 @@ class DPT(Neighbors):
         """
         # sort distance from first tip point
         # then the sequence of distances Dseg[tips[0]][idcs] increases
-        idcs = np.argsort(Dseg[tips[0]])
+        idcs = np.argsort(d_seg[tips[0]])
         # consider now the sequence of distances from the other
         # two tip points, which only increase when being close to `tips[0]`
         # where they become correlated
         # at the point where this happens, we define a branching point
-        if True:
-            imax = self.kendall_tau_split(
-                Dseg[tips[1]][idcs],
-                Dseg[tips[2]][idcs],
-            )
-        if False:
-            # if we were in euclidian space, the following should work
-            # as well, but here, it doesn't because the scales in Dseg are
-            # highly different, one would need to write the following equation
-            # in terms of an ordering, such as exploited by the kendall
-            # correlation method above
-            imax = np.argmin(
-                Dseg[tips[0]][idcs] + Dseg[tips[1]][idcs] + Dseg[tips[2]][idcs]
-            )
-        # init list to store new segments
-        ssegs = []  # noqa: F841  # TODO Look into this
+        imax = self.kendall_tau_split(d_seg[tips[1]][idcs], d_seg[tips[2]][idcs])
         # first new segment: all points until, but excluding the branching point
         # increasing the following slightly from imax is a more conservative choice
         # as the criterion based on normalized distances, which follows below,
@@ -1047,28 +908,14 @@ class DPT(Neighbors):
         pos_old = sp.stats.kendalltau(a[:min_length], b[:min_length])[0]
         neg_old = sp.stats.kendalltau(a[min_length:], b[min_length:])[0]
         for ii, i in enumerate(idx_range):
-            if True:
-                # compute differences in concordance when adding a[i] and b[i]
-                # to the first subsequence, and removing these elements from
-                # the second subsequence
-                diff_pos, diff_neg = self._kendall_tau_diff(a, b, i)
-                pos = pos_old + self._kendall_tau_add(i, diff_pos, pos_old)
-                neg = neg_old + self._kendall_tau_subtract(n - i, diff_neg, neg_old)
-                pos_old = pos
-                neg_old = neg
-            if False:
-                # computation using sp.stats.kendalltau, takes much longer!
-                # just for debugging purposes
-                pos = sp.stats.kendalltau(a[: i + 1], b[: i + 1])[0]
-                neg = sp.stats.kendalltau(a[i + 1 :], b[i + 1 :])[0]
-            if False:
-                # the following is much slower than using sp.stats.kendalltau,
-                # it is only good for debugging because it allows to compute the
-                # tau-a version, which does not account for ties, whereas
-                # sp.stats.kendalltau computes tau-b version, which accounts for
-                # ties
-                pos = sp.stats.mstats.kendalltau(a[:i], b[:i], use_ties=False)[0]
-                neg = sp.stats.mstats.kendalltau(a[i:], b[i:], use_ties=False)[0]
+            # compute differences in concordance when adding a[i] and b[i]
+            # to the first subsequence, and removing these elements from
+            # the second subsequence
+            diff_pos, diff_neg = self._kendall_tau_diff(a, b, i)
+            pos = pos_old + self._kendall_tau_add(i, diff_pos, pos_old)
+            neg = neg_old + self._kendall_tau_subtract(n - i, diff_neg, neg_old)
+            pos_old = pos
+            neg_old = neg
             corr_coeff[ii] = pos - neg
         iimax = np.argmax(corr_coeff)
         imax = min_length + iimax

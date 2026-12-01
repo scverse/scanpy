@@ -5,25 +5,21 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pandas as pd
+from scverse_misc import Deprecation, deprecated
 
 from ... import logging as logg
-from ..._compat import old_positionals
 from ..._utils._doctests import doctest_needs
 
 if TYPE_CHECKING:
     from anndata import AnnData
 
 
-@old_positionals(
-    "n_components",
-    "knn",
-    "alpha",
-    "use_adjacency_matrix",
-    "distances_key",
-    "n_eigs",
-    "impute_data",
-    "n_steps",
-    "copy",
+@deprecated(
+    Deprecation(
+        "1.13.0",
+        "Use :func:`palantir.utils.run_diffusion_maps` and "
+        ":func:`palantir.utils.determine_multiscale_space` directly.",
+    )
 )
 @doctest_needs("palantir")
 def palantir(
@@ -116,13 +112,15 @@ def palantir(
 
     **Load sample data**
 
-    >>> adata = sc.read_csv(filename="Palantir/data/marrow_sample_scseq_counts.csv.gz")
+    >>> adata = sc.io.read_csv(
+    ...     filename="Palantir/data/marrow_sample_scseq_counts.csv.gz"
+    ... )
 
     *Cleanup and normalize*
 
     >>> sc.pp.filter_cells(adata, min_counts=1000)
     >>> sc.pp.filter_genes(adata, min_counts=10)
-    >>> sc.pp.normalize_per_cell(adata)
+    >>> sc.pp.normalize_total(adata)
     >>> sc.pp.log1p(adata)
 
     **Data preprocessing**
@@ -145,6 +143,8 @@ def palantir(
     dimensional phenotypic manifold of the data.
 
     >>> sce.tl.palantir(adata, n_components=5, knn=30)
+    FutureWarning: The function palantir is deprecated and will be removed in the future. Use :func:`palantir.utils.run_diffusion_maps` and :func:`palantir.utils.determine_multiscale_space` directly.
+        sce.tl.palantir(adata, n_components=5, knn=30)
 
     if pre-computed distances are to be used,
 
@@ -155,6 +155,8 @@ def palantir(
     ...     use_adjacency_matrix=True,
     ...     distances_key="distances",
     ... )
+    FutureWarning: The function palantir is deprecated and will be removed in the future. Use :func:`palantir.utils.run_diffusion_maps` and :func:`palantir.utils.determine_multiscale_space` directly.
+        sce.tl.palantir(
 
     **Visualizing Palantir results**
 
@@ -193,6 +195,8 @@ def palantir(
     ...     ms_data="X_palantir_multiscale",
     ...     num_waypoints=500,
     ... )
+    FutureWarning: The function palantir_results is deprecated and will be removed in the future. Use :func:`palantir.core.run_palantir` directly.
+        pr_res = sce.tl.palantir_results(
 
     .. note::
        A `start_cell` must be defined for every data set. The start cell for
@@ -254,15 +258,11 @@ def palantir(
     return adata if copy else None
 
 
-@old_positionals(
-    "ms_data",
-    "terminal_states",
-    "knn",
-    "num_waypoints",
-    "n_jobs",
-    "scale_components",
-    "use_early_cell_as_start",
-    "max_iterations",
+@deprecated(
+    Deprecation(
+        "1.13.0",
+        "Use :func:`palantir.core.run_palantir` directly.",
+    )
 )
 def palantir_results(
     adata: AnnData,
@@ -333,9 +333,9 @@ def palantir_results(
     return pr_res
 
 
-def _check_import():
+def _check_import() -> None:
     try:
         import palantir  # noqa: F401
-    except ImportError:
-        msg = "\nplease install palantir:\n\tpip install palantir"
-        raise ImportError(msg)
+    except ImportError as e:
+        e.add_note("Please install `palantir` and try again.")
+        raise

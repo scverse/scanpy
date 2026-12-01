@@ -11,27 +11,27 @@ import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 import scipy.sparse
+from fast_array_utils.stats import mean_var
 from pandas.api.types import CategoricalDtype
+from scverse_misc import Deprecation, deprecated
 
-from .._compat import old_positionals
+from .._keys import _existing_preset_keys
 from .._utils import NeighborsView
-from ..preprocessing._utils import _get_mean_var
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
     from anndata import AnnData
 
-__all__ = ["spring_project", "cellbrowser"]
+    from .._compat import CSCBase
+
+__all__ = ["cellbrowser", "spring_project"]
 
 
-@old_positionals(
-    "subplot_name",
-    "cell_groupings",
-    "custom_color_tracks",
-    "total_counts_key",
-    "neighbors_key",
-    "overwrite",
+@deprecated(
+    Deprecation(
+        "1.13.0", "Use a different viewer like e.g. `vitessce <https://vitessce.io/>`_."
+    )
 )
 def spring_project(
     adata: AnnData,
@@ -87,20 +87,7 @@ def spring_project(
         raise ValueError(msg)
 
     # check that requested 2-D embedding has been generated
-    if embedding_method not in adata.obsm_keys():
-        if "X_" + embedding_method in adata.obsm_keys():
-            embedding_method = "X_" + embedding_method
-        else:
-            if embedding_method in adata.uns:
-                embedding_method = (
-                    "X_"
-                    + embedding_method
-                    + "_"
-                    + adata.uns[embedding_method]["params"]["layout"]
-                )
-            else:
-                msg = f"Run the specified embedding method `{embedding_method}` first."
-                raise ValueError(msg)
+    embedding_method = _resolve_embedding_key(adata, embedding_method)
 
     coords = adata.obsm[embedding_method]
 
@@ -117,91 +104,37 @@ def spring_project(
     # or if user requires overwrite.
     # To do: check if Alex's h5sparse format will allow fast loading from just
     # one file.
-    write_counts_matrices = True
-    base_dir_filelist = [
-        "counts_norm_sparse_genes.hdf5",
-        "counts_norm_sparse_cells.hdf5",
-        "counts_norm.npz",
-        "total_counts.txt",
-        "genes.txt",
-    ]
-    if all((project_dir / f).is_file() for f in base_dir_filelist):
-        if not overwrite:
-            logg.warning(
-                f"{project_dir} is an existing SPRING folder. A new subplot will be created, but "
-                "you must set `overwrite=True` to overwrite counts matrices."
-            )
-            write_counts_matrices = False
-        else:
-            logg.warning(f"Overwriting the files in {project_dir}.")
+    write_counts_matrices = _should_write_counts(project_dir, overwrite=overwrite)
 
     # Ideally, all genes will be written from adata.raw
     if adata.raw is not None:
-        E = adata.raw.X.tocsc()
+        x = adata.raw.X.tocsc()
         gene_list = list(adata.raw.var_names)
     else:
-        E = adata.X.tocsc()
+        x = adata.X.tocsc()
         gene_list = list(adata.var_names)
 
     # Keep track of total counts per cell if present
     if total_counts_key in adata.obs:
         total_counts = np.array(adata.obs[total_counts_key])
     else:
-        total_counts = E.sum(1).A1
+        total_counts = x.sum(1).A1
 
     # Write the counts matrices to project directory
     if write_counts_matrices:
-        write_hdf5_genes(E, gene_list, project_dir / "counts_norm_sparse_genes.hdf5")
-        write_hdf5_cells(E, project_dir / "counts_norm_sparse_cells.hdf5")
-        write_sparse_npz(E, project_dir / "counts_norm.npz")
-        with (project_dir / "genes.txt").open("w") as o:
-            for g in gene_list:
-                o.write(g + "\n")
-        np.savetxt(project_dir / "total_counts.txt", total_counts)
+        _write_counts_matrices(project_dir, x, gene_list, total_counts)
 
     # Get categorical and continuous metadata
-    categorical_extras = {}
-    continuous_extras = {}
-    if cell_groupings is None:
-        for obs_name in adata.obs:
-            if isinstance(adata.obs[obs_name].dtype, CategoricalDtype):
-                categorical_extras[obs_name] = [str(x) for x in adata.obs[obs_name]]
-    else:
-        if isinstance(cell_groupings, str):
-            cell_groupings = [cell_groupings]
-        for obs_name in cell_groupings:
-            if obs_name not in adata.obs:
-                logg.warning(f"Cell grouping {obs_name!r} is not in adata.obs")
-            elif isinstance(adata.obs[obs_name].dtype, CategoricalDtype):
-                categorical_extras[obs_name] = [str(x) for x in adata.obs[obs_name]]
-            else:
-                logg.warning(
-                    f"Cell grouping {obs_name!r} is not a categorical variable"
-                )
-    if custom_color_tracks is None:
-        for obs_name in adata.obs:
-            if not isinstance(adata.obs[obs_name].dtype, CategoricalDtype):
-                continuous_extras[obs_name] = np.array(adata.obs[obs_name])
-    else:
-        if isinstance(custom_color_tracks, str):
-            custom_color_tracks = [custom_color_tracks]
-        for obs_name in custom_color_tracks:
-            if obs_name not in adata.obs:
-                logg.warning(f"Custom color track {obs_name!r} is not in adata.obs")
-            elif not isinstance(adata.obs[obs_name].dtype, CategoricalDtype):
-                continuous_extras[obs_name] = np.array(adata.obs[obs_name])
-            else:
-                logg.warning(
-                    f"Custom color track {obs_name!r} is not a continuous variable"
-                )
+    categorical_extras = _get_categorical_extras(adata, cell_groupings)
+    continuous_extras = _get_continuous_extras(adata, custom_color_tracks)
 
     # Write continuous colors
-    continuous_extras["Uniform"] = np.zeros(E.shape[0])
+    continuous_extras["Uniform"] = np.zeros(x.shape[0])
     _write_color_tracks(continuous_extras, subplot_dir / "color_data_gene_sets.csv")
 
     # Create and write a dictionary of color profiles to be used by the visualizer
     color_stats = {}
-    color_stats = _get_color_stats_genes(color_stats, E, gene_list)
+    color_stats = _get_color_stats_genes(color_stats, x, gene_list)
     color_stats = _get_color_stats_custom(color_stats, continuous_extras)
     _write_color_stats(subplot_dir / "color_stats.json", color_stats)
 
@@ -216,31 +149,22 @@ def spring_project(
 
     # Write graph in two formats for backwards compatibility
     edges = _get_edges(adata, neighbors_key)
-    _write_graph(subplot_dir / "graph_data.json", E.shape[0], edges)
+    _write_graph(subplot_dir / "graph_data.json", x.shape[0], edges)
     _write_edges(subplot_dir / "edges.csv", edges)
 
     # Write cell filter; for now, subplots must be generated from within SPRING,
     # so cell filter includes all cells.
-    np.savetxt(subplot_dir / "cell_filter.txt", np.arange(E.shape[0]), fmt="%i")
-    np.save(subplot_dir / "cell_filter.npy", np.arange(E.shape[0]))
+    np.savetxt(subplot_dir / "cell_filter.txt", np.arange(x.shape[0]), fmt="%i")
+    np.save(subplot_dir / "cell_filter.npy", np.arange(x.shape[0]))
 
     # Write 2-D coordinates, after adjusting to roughly match SPRING's default d3js force layout parameters
-    coords = coords - coords.min(0)[None, :]
-    coords = (
-        coords * (np.array([1000, 1000]) / coords.ptp(0))[None, :]
-        + np.array([200, -200])[None, :]
-    )
-    np.savetxt(
-        subplot_dir / "coordinates.txt",
-        np.hstack((np.arange(E.shape[0])[:, None], coords)),
-        fmt="%i,%.6f,%.6f",
-    )
+    coords = _write_coordinates(subplot_dir / "coordinates.txt", coords)
 
     # Write some useful intermediates, if they exist
-    if "X_pca" in adata.obsm_keys():
+    if keys := _existing_preset_keys(adata, "pca"):
         np.savez_compressed(
             subplot_dir / "intermediates.npz",
-            Epca=adata.obsm["X_pca"],
+            Epca=adata.obsm[keys.obsm],
             total_counts=total_counts,
         )
 
@@ -249,12 +173,121 @@ def spring_project(
         clusts = np.array(adata.obs[adata.uns["paga"]["groups"]].cat.codes)
         uniq_clusts = adata.obs[adata.uns["paga"]["groups"]].cat.categories
         paga_coords = [coords[clusts == i, :].mean(0) for i in range(len(uniq_clusts))]
-        _export_PAGA_to_SPRING(adata, paga_coords, subplot_dir / "PAGA_data.json")
+        _export_paga_to_spring(adata, paga_coords, subplot_dir / "PAGA_data.json")
 
 
 # --------------------------------------------------------------------------------
 # Helper Functions
 # --------------------------------------------------------------------------------
+
+
+def _resolve_embedding_key(adata: AnnData, embedding_method: str) -> str:
+    if embedding_method in adata.obsm:
+        return embedding_method
+    if f"X_{embedding_method}" in adata.obsm:
+        return f"X_{embedding_method}"
+    if embedding_method in {"graph", "draw_graph"} and (
+        keys := _existing_preset_keys(
+            adata,
+            "draw_graph",
+            layout=adata.uns[embedding_method]["params"]["layout"],
+        )
+    ):
+        return keys.obsm
+    msg = f"Run the specified embedding method `{embedding_method}` first."
+    raise ValueError(msg)
+
+
+def _should_write_counts(project_dir: Path, *, overwrite: bool) -> bool:
+    base_dir_filelist = [
+        "counts_norm_sparse_genes.hdf5",
+        "counts_norm_sparse_cells.hdf5",
+        "counts_norm.npz",
+        "total_counts.txt",
+        "genes.txt",
+    ]
+    if all((project_dir / f).is_file() for f in base_dir_filelist):
+        if not overwrite:
+            logg.warning(
+                f"{project_dir} is an existing SPRING folder. A new subplot will be created, but "
+                "you must set `overwrite=True` to overwrite counts matrices."
+            )
+            return False
+        logg.warning(f"Overwriting the files in {project_dir}.")
+    return True
+
+
+def _write_coordinates(filename: Path, coords: np.ndarray) -> np.ndarray:
+    coords = coords - coords.min(axis=0)[None, :]
+    coords = (
+        coords * (np.array([1000, 1000]) / coords.ptp(0))[None, :]
+        + np.array([200, -200])[None, :]
+    )
+    np.savetxt(
+        filename,
+        np.hstack((np.arange(coords.shape[0])[:, None], coords)),
+        fmt="%i,%.6f,%.6f",
+    )
+    return coords
+
+
+def _write_counts_matrices(
+    project_dir: Path,
+    x: CSCBase,
+    gene_list: list[str],
+    total_counts: np.ndarray,
+) -> None:
+    write_hdf5_genes(x, gene_list, project_dir / "counts_norm_sparse_genes.hdf5")
+    write_hdf5_cells(x, project_dir / "counts_norm_sparse_cells.hdf5")
+    write_sparse_npz(x, project_dir / "counts_norm.npz")
+    with (project_dir / "genes.txt").open("w") as o:
+        for g in gene_list:
+            o.write(f"{g}\n")
+    np.savetxt(project_dir / "total_counts.txt", total_counts)
+
+
+def _get_categorical_extras(
+    adata: AnnData, cell_groupings: str | Iterable[str] | None
+) -> dict[str, list[str]]:
+    categorical_extras = {}
+    if cell_groupings is None:
+        for obs_name in adata.obs:
+            if isinstance(adata.obs[obs_name].dtype, CategoricalDtype):
+                categorical_extras[obs_name] = [str(x) for x in adata.obs[obs_name]]
+        return categorical_extras
+    if isinstance(cell_groupings, str):
+        cell_groupings = [cell_groupings]
+    for obs_name in cell_groupings:
+        if obs_name not in adata.obs:
+            logg.warning(f"Cell grouping {obs_name!r} is not in adata.obs")
+        elif isinstance(adata.obs[obs_name].dtype, CategoricalDtype):
+            categorical_extras[obs_name] = [str(x) for x in adata.obs[obs_name]]
+        else:
+            logg.warning(f"Cell grouping {obs_name!r} is not a categorical variable")
+    return categorical_extras
+
+
+def _get_continuous_extras(
+    adata: AnnData, custom_color_tracks: str | Iterable[str] | None
+) -> dict[str, np.ndarray]:
+    continuous_extras = {}
+    if custom_color_tracks is None:
+        for obs_name in adata.obs:
+            if not isinstance(adata.obs[obs_name].dtype, CategoricalDtype):
+                continuous_extras[obs_name] = np.array(adata.obs[obs_name])
+        return continuous_extras
+    if isinstance(custom_color_tracks, str):
+        custom_color_tracks = [custom_color_tracks]
+    for obs_name in custom_color_tracks:
+        if obs_name not in adata.obs:
+            logg.warning(f"Custom color track {obs_name!r} is not in adata.obs")
+        elif not isinstance(adata.obs[obs_name].dtype, CategoricalDtype):
+            continuous_extras[obs_name] = np.array(adata.obs[obs_name])
+        else:
+            logg.warning(
+                f"Custom color track {obs_name!r} is not a continuous variable"
+            )
+    return continuous_extras
 
 
 def _get_edges(adata, neighbors_key=None):
@@ -264,57 +297,57 @@ def _get_edges(adata, neighbors_key=None):
     else:
         matrix = neighbors["connectivities"]
     matrix = matrix.tocoo()
-    edges = [(i, j) for i, j in zip(matrix.row, matrix.col)]
+    edges = [(i, j) for i, j in zip(matrix.row, matrix.col, strict=True)]
 
     return edges
 
 
-def write_hdf5_genes(E, gene_list, filename):
-    """SPRING standard: filename = main_spring_dir + "counts_norm_sparse_genes.hdf5"."""
-    E = E.tocsc()
+def write_hdf5_genes(x, /, gene_list, filename):
+    """SPRING standard: `filename = main_spring_dir / "counts_norm_sparse_genes.hdf5"`."""
+    x = x.tocsc()
 
     hf = h5py.File(filename, "w")
     counts_group = hf.create_group("counts")
     cix_group = hf.create_group("cell_ix")
 
-    hf.attrs["ncells"] = E.shape[0]
-    hf.attrs["ngenes"] = E.shape[1]
+    hf.attrs["ncells"] = x.shape[0]
+    hf.attrs["ngenes"] = x.shape[1]
 
-    for iG, g in enumerate(gene_list):
-        counts = E[:, iG].toarray().squeeze()
+    for g, gene in enumerate(gene_list):
+        counts = x[:, g].toarray().squeeze()
         cell_ix = np.nonzero(counts)[0]
         counts = counts[cell_ix]
-        counts_group.create_dataset(g, data=counts)
-        cix_group.create_dataset(g, data=cell_ix)
+        counts_group.create_dataset(gene, data=counts)
+        cix_group.create_dataset(gene, data=cell_ix)
 
     hf.close()
 
 
-def write_hdf5_cells(E, filename):
-    """SPRING standard: filename = main_spring_dir + "counts_norm_sparse_cells.hdf5"."""
-    E = E.tocsr()
+def write_hdf5_cells(x, /, filename):
+    """SPRING standard: `filename = main_spring_dir / "counts_norm_sparse_cells.hdf5"`."""
+    x = x.tocsr()
 
     hf = h5py.File(filename, "w")
     counts_group = hf.create_group("counts")
     gix_group = hf.create_group("gene_ix")
 
-    hf.attrs["ncells"] = E.shape[0]
-    hf.attrs["ngenes"] = E.shape[1]
+    hf.attrs["ncells"] = x.shape[0]
+    hf.attrs["ngenes"] = x.shape[1]
 
-    for iC in range(E.shape[0]):
-        counts = E[iC, :].toarray().squeeze()
+    for c in range(x.shape[0]):
+        counts = x[c, :].toarray().squeeze()
         gene_ix = np.nonzero(counts)[0]
         counts = counts[gene_ix]
-        counts_group.create_dataset(str(iC), data=counts)
-        gix_group.create_dataset(str(iC), data=gene_ix)
+        counts_group.create_dataset(str(c), data=counts)
+        gix_group.create_dataset(str(c), data=gene_ix)
 
     hf.close()
 
 
-def write_sparse_npz(E, filename, *, compressed: bool = False):
+def write_sparse_npz(x, /, filename, *, compressed: bool = False):
     """SPRING standard: filename = f"{main_spring_dir}/counts_norm.npz"."""
-    E = E.tocsc()
-    scipy.sparse.save_npz(filename, E, compressed=compressed)
+    x = x.tocsc()
+    scipy.sparse.save_npz(filename, x, compressed=compressed)
 
 
 def _write_graph(filename, n_nodes, edges):
@@ -333,7 +366,7 @@ def _write_edges(filename, edges):
 def _write_color_tracks(ctracks, fname):
     out = []
     for name, score in ctracks.items():
-        line = f"{name}," + ",".join(f"{x:.3f}" for x in score)
+        line = ",".join([name, *(f"{x:.3f}" for x in score)])
         out += [line]
     out = sorted(out, key=lambda x: x.split(",")[0])
     Path(fname).write_text("\n".join(out))
@@ -344,26 +377,26 @@ def _frac_to_hex(frac):
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-def _get_color_stats_genes(color_stats, E, gene_list):
-    means, variances = _get_mean_var(E)
+def _get_color_stats_genes(color_stats, x, gene_list):
+    means, variances = mean_var(x, axis=0, correction=1)
     stdevs = np.zeros(variances.shape, dtype=float)
     stdevs[variances > 0] = np.sqrt(variances[variances > 0])
-    mins = E.min(0).todense().A1
-    maxes = E.max(0).todense().A1
+    mins = x.min(axis=0).todense().A1
+    maxes = x.max(axis=0).todense().A1
 
     pctl = 99.6
-    pctl_n = (100 - pctl) / 100.0 * E.shape[0]
-    pctls = np.zeros(E.shape[1], dtype=float)
-    for iG in range(E.shape[1]):
-        n_nonzero = E.indptr[iG + 1] - E.indptr[iG]
+    pctl_n = (100 - pctl) / 100.0 * x.shape[0]
+    pctls = np.zeros(x.shape[1], dtype=float)
+    for g in range(x.shape[1]):
+        n_nonzero = x.indptr[g + 1] - x.indptr[g]
         if n_nonzero > pctl_n:
-            pctls[iG] = np.percentile(
-                E.data[E.indptr[iG] : E.indptr[iG + 1]], 100 - 100 * pctl_n / n_nonzero
+            pctls[g] = np.percentile(
+                x.data[x.indptr[g] : x.indptr[g + 1]], 100 - 100 * pctl_n / n_nonzero
             )
         else:
-            pctls[iG] = 0
-        color_stats[gene_list[iG]] = tuple(
-            map(float, (means[iG], stdevs[iG], mins[iG], maxes[iG], pctls[iG]))
+            pctls[g] = 0
+        color_stats[gene_list[g]] = tuple(
+            map(float, (means[g], stdevs[g], mins[g], maxes[g], pctls[g]))
         )
     return color_stats
 
@@ -402,27 +435,27 @@ def _write_cell_groupings(filename, categorical_coloring_data):
     )
 
 
-def _export_PAGA_to_SPRING(adata, paga_coords, outpath):
+def _export_paga_to_spring(adata, paga_coords, outpath) -> None:
     # retrieve node data
     group_key = adata.uns["paga"]["groups"]
     names = adata.obs[group_key].cat.categories
     coords = [list(xy) for xy in paga_coords]
 
-    sizes = list(adata.uns[group_key + "_sizes"])
-    clus_labels = adata.obs[group_key].cat.codes.values
+    sizes = list(adata.uns[f"{group_key}_sizes"])
+    clus_labels = adata.obs[group_key].cat.codes.to_numpy()
     cell_groups = [
         [int(j) for j in np.nonzero(clus_labels == i)[0]] for i in range(len(names))
     ]
 
-    if group_key + "_colors" in adata.uns:
-        colors = list(adata.uns[group_key + "_colors"])
+    if f"{group_key}_colors" in adata.uns:
+        colors = list(adata.uns[f"{group_key}_colors"])
     else:
         import scanpy.plotting.utils
 
         scanpy.plotting.utils.add_colors_for_categorical_sample_annotation(
             adata, group_key
         )
-        colors = list(adata.uns[group_key + "_colors"])
+        colors = list(adata.uns[f"{group_key}_colors"])
 
     # retrieve edge level data
     sources, targets = adata.uns["paga"]["connectivities"].nonzero()
@@ -444,26 +477,26 @@ def _export_PAGA_to_SPRING(adata, paga_coords, outpath):
     # make node list
     nodes = []
     for i, name, xy, color, size, cells in zip(
-        range(len(names)), names, coords, colors, sizes, cell_groups
+        range(len(names)), names, coords, colors, sizes, cell_groups, strict=True
     ):
-        nodes.append(
-            {
-                "index": i,
-                "size": int(size),
-                "color": color,
-                "coordinates": xy,
-                "cells": cells,
-                "name": name,
-            }
-        )
+        nodes.append({
+            "index": i,
+            "size": int(size),
+            "color": color,
+            "coordinates": xy,
+            "cells": cells,
+            "name": name,
+        })
 
     # make link list, avoid redundant encoding (graph is undirected)
     links = []
-    for source, target, weight in zip(sources, targets, weights):
+    for source, target, weight in zip(sources, targets, weights, strict=True):
         if source < target and weight > min_edge_weight_save:
-            links.append(
-                {"source": int(source), "target": int(target), "weight": float(weight)}
-            )
+            links.append({
+                "source": int(source),
+                "target": int(target),
+                "weight": float(weight),
+            })
 
     # save data about edge weights
     edge_weight_meta = {
@@ -471,26 +504,20 @@ def _export_PAGA_to_SPRING(adata, paga_coords, outpath):
         "max_edge_weight": np.max(weights),
     }
 
-    PAGA_data = {"nodes": nodes, "links": links, "edge_weight_meta": edge_weight_meta}
+    paga_data = {"nodes": nodes, "links": links, "edge_weight_meta": edge_weight_meta}
 
     import json
 
-    Path(outpath).write_text(json.dumps(PAGA_data, indent=4))
-
-    return None
+    Path(outpath).write_text(json.dumps(paga_data, indent=4))
 
 
-@old_positionals(
-    "embedding_keys",
-    "annot_keys",
-    "cluster_field",
-    "nb_marker",
-    "skip_matrix",
-    "html_dir",
-    "port",
-    "do_debug",
+@deprecated(
+    Deprecation(
+        "1.13.0",
+        "Use :doc:`cb.scanpyToCellbrowser <cellbrowser:scanpy>` directly.",
+    )
 )
-def cellbrowser(
+def cellbrowser(  # noqa: PLR0913
     adata: AnnData,
     data_dir: Path | str,
     data_name: str,
@@ -585,11 +612,8 @@ def cellbrowser(
     """
     try:
         import cellbrowser.cellbrowser as cb
-    except ImportError:
-        logg.error(
-            "The package cellbrowser is not installed. "
-            "Install with 'pip install cellbrowser' and retry."
-        )
+    except ImportError as e:
+        e.add_note("Please install `cellbrowser` and try again.")
         raise
 
     data_dir = str(data_dir)

@@ -8,28 +8,9 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 import pytest
 from anndata import AnnData, read_h5ad
-from anndata import __version__ as anndata_version
-from packaging.version import Version
+from anndata._core.sparse_dataset import BaseCompressedSparseDataset
+from anndata.io import sparse_dataset
 from scipy import sparse
-
-if Version(anndata_version) >= Version("0.10.0"):
-    from anndata._core.sparse_dataset import (
-        BaseCompressedSparseDataset as SparseDataset,
-    )
-
-    if Version(anndata_version) >= Version("0.11.0rc2"):
-        from anndata.io import sparse_dataset
-    else:
-        from anndata.experimental import sparse_dataset
-
-    def make_sparse(x):
-        return sparse_dataset(x)
-else:
-    from anndata._core.sparse_dataset import SparseDataset
-
-    def make_sparse(x):
-        return SparseDataset(x)
-
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -37,13 +18,13 @@ if TYPE_CHECKING:
 
     from numpy.typing import DTypeLike
 
-    _CSMatrix = sparse.csr_matrix | sparse.csc_matrix
+    from scanpy._compat import CSBase, CSRBase
 
 
 @pytest.fixture(
     scope="session",
     params=list(
-        product([sparse.csr_matrix.toarray, sparse.csr_matrix], ["float32", "int64"])
+        product([sparse.csr_matrix.toarray, sparse.csr_matrix], ["float32", "int64"])  # noqa: TID251
     ),
     ids=lambda x: f"{x[0].__name__}-{x[1]}",
 )
@@ -67,27 +48,32 @@ def pbmc3k_parametrized_small(pbmc3ks_parametrized_session) -> Callable[[], AnnD
     return pbmc3ks_parametrized_session[True].copy
 
 
-def random_csr(m: int, n: int) -> sparse.csr_matrix:
-    return sparse.random(m, n, format="csr")
+def random_csr(rng: np.random.Generator, size: tuple[int, int]) -> CSRBase:
+    m, n = size
+    return sparse.random(m, n, format="csr", random_state=rng)
 
 
-@pytest.fixture(params=[np.random.randn, random_csr], ids=["sparse", "dense"])
+@pytest.fixture(
+    params=[np.random.Generator.standard_normal, random_csr], ids=["dense", "sparse"]
+)
 def backed_adata(request: pytest.FixtureRequest, tmp_path: Path) -> AnnData:
+    rng = np.random.default_rng()
     rand_func = cast(
-        "Callable[[int, int], np.ndarray | sparse.csr_matrix]", request.param
+        "Callable[[np.random.Generator, tuple[int, int]], np.ndarray | CSRBase]",
+        request.param,
     )
-    X = rand_func(200, 10).astype(np.float32)
-    cat = np.random.randint(0, 3, (X.shape[0],)).ravel()
-    adata = AnnData(X, obs={"cat": cat})
-    adata.obs["percent_mito"] = np.random.rand(X.shape[0])
-    adata.obs["n_counts"] = X.sum(axis=1)
+    x = rand_func(rng, (200, 10)).astype(np.float32)
+    cat = rng.integers(0, 3, (x.shape[0],)).ravel()
+    adata = AnnData(x, obs={"cat": cat})
+    adata.obs["percent_mito"] = rng.random(x.shape[0])
+    adata.obs["n_counts"] = x.sum(axis=1)
     adata.obs["cat"] = adata.obs["cat"].astype("category")
     adata.layers["X_copy"] = adata.X[...]
     adata.write_h5ad(tmp_path / "test.h5ad")
     adata = read_h5ad(tmp_path / "test.h5ad", backed="r")
     adata.layers["X_copy"] = (
-        make_sparse(adata.file["X"])
-        if isinstance(adata.X, SparseDataset)
+        sparse_dataset(adata.file["X"])
+        if isinstance(adata.X, BaseCompressedSparseDataset)
         else adata.file["X"]
     )
     return adata
@@ -95,7 +81,7 @@ def backed_adata(request: pytest.FixtureRequest, tmp_path: Path) -> AnnData:
 
 def _prepare_pbmc_testdata(
     adata: AnnData,
-    sparsity_func: Callable[[np.ndarray | _CSMatrix], np.ndarray | _CSMatrix],
+    sparsity_func: Callable[[np.ndarray | CSBase], np.ndarray | CSBase],
     dtype: DTypeLike,
     *,
     small: bool,
@@ -116,8 +102,8 @@ def _prepare_pbmc_testdata(
     if small:
         adata = adata[:1000, :500].copy()
         sc.pp.filter_cells(adata, min_genes=1)
-    np.random.seed(42)
-    adata.obs["batch"] = np.random.randint(0, 3, size=adata.shape[0])
+    rng = np.random.default_rng()
+    adata.obs["batch"] = rng.integers(0, 3, size=adata.shape[0])
     sc.pp.filter_genes(adata, min_cells=1)
     adata.X = sparsity_func(adata.X.astype(dtype))
     return adata

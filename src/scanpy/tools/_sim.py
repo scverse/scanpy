@@ -13,39 +13,38 @@ Beta Version. The code will be reorganized soon.
 from __future__ import annotations
 
 import itertools
-import shutil
 import sys
 from pathlib import Path
-from types import MappingProxyType
 from typing import TYPE_CHECKING
+
+if sys.version_info < (3, 15):
+    from types import MappingProxyType as frozendict
 
 import numpy as np
 import scipy as sp
+from scverse_misc import Deprecation, deprecated
 
-from .. import _utils, readwrite
+from .. import _utils
 from .. import logging as logg
-from .._compat import old_positionals
+from .._docs import doc_rng
 from .._settings import settings
+from .._utils import _doc_params
+from .._utils.random import _if_legacy_apply_global, _LegacyRng
+from ..io import read
+from ..io._params import read_params, write_params
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from typing import Literal
+    from typing import ClassVar, Literal
 
     from anndata import AnnData
 
+    from .._utils.random import RNGLike, SeedLike
 
-@old_positionals(
-    "params_file",
-    "tmax",
-    "branching",
-    "nrRealizations",
-    "noiseObs",
-    "noiseDyn",
-    "step",
-    "seed",
-    "writedir",
-)
-def sim(
+
+@deprecated(Deprecation("1.13.0"))
+@_doc_params(rng=doc_rng)
+def sim(  # noqa: PLR0913
     model: Literal["krumsiek11", "toggleswitch"],
     *,
     params_file: bool = True,
@@ -55,10 +54,12 @@ def sim(
     noiseObs: float | None = None,
     noiseDyn: float | None = None,
     step: int | None = None,
-    seed: int | None = None,
+    rng: SeedLike | RNGLike | None = None,
     writedir: Path | str | None = None,
+    # deprecated
+    seed: int | None = None,
 ) -> AnnData:
-    """Simulate dynamic gene expression data :cite:p:`Wittmann2009` :cite:p:`Wolf2018`.
+    """Simulate dynamic gene expression data :cite:p:`Wittmann2009,Wolf2018`.
 
     Sample from a stochastic differential equation model built from
     literature-curated boolean gene regulatory networks, as suggested by
@@ -82,8 +83,7 @@ def sim(
         Dynamic noise.
     step
         Interval for saving state of system.
-    seed
-        Seed for generation of random numbers.
+    {rng}
     writedir
         Path to directory for writing output files.
 
@@ -97,13 +97,18 @@ def sim(
 
     """
     params = locals()
+    if seed is not None and rng is not None:
+        msg = "Cannot specify both `seed` and `rng`."
+        raise TypeError(msg)
     if params_file:
         model_key = Path(model).with_suffix("").name
         from .. import sim_models
 
         pfile_sim = Path(sim_models.__file__).parent / f"{model_key}_params.txt"
-        default_params = readwrite.read_params(pfile_sim)
+        default_params = read_params(pfile_sim)
         params = _utils.update_params(default_params, params)
+    params["rng"] = np.random.default_rng(rng) if rng is not None else _LegacyRng(seed)
+    del params["seed"]
     adata = sample_dynamic_data(**params)
     adata.uns["iroot"] = 0
     return adata
@@ -128,173 +133,207 @@ def add_args(p):
 
 
 def sample_dynamic_data(**params):
-    model_key = Path(params["model"]).with_suffix("").name
-    writedir = params.get("writedir")
-    if writedir is None:
-        writedir = settings.writedir / (model_key + "_sim")
-    else:
-        writedir = Path(writedir)
-    writedir.mkdir(parents=True, exist_ok=True)
-    readwrite.write_params(writedir / "params.txt", params)
-    # init variables
-    tmax = params["tmax"]
-    branching = params["branching"]
-    noiseObs = params["noiseObs"]
-    noiseDyn = params["noiseDyn"]
-    nrRealizations = params["nrRealizations"]
-    step = params["step"]  # step size for saving the figure
+    return _DynamicDataSampler(params).sample()
 
-    nrSamples = 1  # how many files?
-    maxRestarts = 1000
-    maxNrSamples = 1
 
-    # simple vector auto regressive process or
-    # hill kinetics process simulation
-    if "krumsiek11" not in model_key:
+class _DynamicDataSampler:
+    """Simulate realizations of a model, write them to files, and read the last one."""
+
+    nrSamples: ClassVar = 1  # how many files?
+    maxRestarts: ClassVar = 1000
+    maxNrSamples: ClassVar = 1
+
+    def __init__(self, params: dict) -> None:
+        self.params = params
+        self.rng: np.random.Generator = params["rng"]
+        self.model_key = Path(params["model"]).with_suffix("").name
+        writedir = params.get("writedir")
+        if writedir is None:
+            self.writedir = settings.writedir / f"{self.model_key}_sim"
+        else:
+            self.writedir = Path(writedir)
+        self.writedir.mkdir(parents=True, exist_ok=True)
+        write_params(self.writedir / "params.txt", params)
+        # init variables
+        self.tmax = params["tmax"]
+        self.branching = params["branching"]
+        self.noiseObs = params["noiseObs"]
+        self.noiseDyn = params["noiseDyn"]
+        self.nrRealizations = params["nrRealizations"]
+        self.step = params["step"]  # step size for saving the figure
+
+    def sample(self) -> AnnData:
+        # simple vector auto regressive process or
+        # hill kinetics process simulation
+        if "krumsiek11" not in self.model_key:
+            self._sample_simple()
+        # more complex models
+        else:
+            self.step = 5
+            self._sample_krumsiek11()
+        # load the last simulation file
+        filename = max(self.writedir.glob("sim*.txt"))
+        logg.info(f"reading simulation results {filename}")
+        adata = read(filename, first_column_names=True, suppress_cache_warning=True)
+        adata.uns["tmax_write"] = self.tmax / self.step
+        return adata
+
+    def _write(self, grnsim: GRNsim, X: np.ndarray, *, restart: int) -> None:
+        grnsim.write_data(
+            X,
+            dir=self.writedir,
+            noiseObs=self.noiseObs,
+            append=restart != 0,
+            branching=self.branching,
+            nrRealizations=self.nrRealizations,
+        )
+
+    def _sample_simple(self) -> None:
+        rng = self.rng
         # create instance, set seed
-        grnsim = GRNsim(model=model_key, params=params)
-        nrOffEdges_list = np.zeros(nrSamples)
-        for sample in range(nrSamples):
+        grnsim = GRNsim(model=self.model_key, params=self.params)
+        nrOffEdges_list = np.zeros(self.nrSamples)
+        for sample in range(self.nrSamples):
             # random topology / for a given edge density
-            if "hill" not in model_key:
-                Coupl = np.array(grnsim.Coupl)
-                for sampleCoupl in range(10):
-                    nrOffEdges = 0
-                    for gp in range(grnsim.dim):
-                        for g in range(grnsim.dim):
-                            # only consider off-diagonal edges
-                            if g != gp:
-                                Coupl[gp, g] = 0.7 if np.random.rand() < 0.4 else 0
-                                nrOffEdges += 1 if Coupl[gp, g] > 0 else 0
-                            else:
-                                Coupl[gp, g] = 0.7
-                    # check that the coupling matrix does not have eigenvalues
-                    # greater than 1, which would lead to an exploding var process
-                    if max(sp.linalg.eig(Coupl)[0]) < 1:
-                        break
-                nrOffEdges_list[sample] = nrOffEdges
-                grnsim.set_coupl(Coupl)
+            if "hill" not in self.model_key:
+                nrOffEdges_list[sample] = self._set_random_coupl(grnsim)
             # init type
             real = 0
-            X0 = np.random.rand(grnsim.dim)
+            X0 = rng.random(grnsim.dim)
             Xsamples = []
-            for restart in range(nrRealizations + maxRestarts):
+            for restart in range(self.nrRealizations + self.maxRestarts):
                 # slightly break symmetry in initial conditions
-                if "toggleswitch" in model_key:
-                    X0 = np.array(
-                        [0.8 for i in range(grnsim.dim)]
-                    ) + 0.01 * np.random.randn(grnsim.dim)
-                X = grnsim.sim_model(tmax=tmax, X0=X0, noiseDyn=noiseDyn)
+                if "toggleswitch" in self.model_key:
+                    X0 = np.array([
+                        0.8 for i in range(grnsim.dim)
+                    ]) + 0.01 * rng.standard_normal(grnsim.dim)
+                X = grnsim.sim_model(tmax=self.tmax, X0=X0, noiseDyn=self.noiseDyn)
                 # check branching
                 check = True
-                if branching:
+                if self.branching:
                     check, Xsamples = _check_branching(X, Xsamples, restart)
                 if check:
                     real += 1
-                    grnsim.write_data(
-                        X[::step],
-                        dir=writedir,
-                        noiseObs=noiseObs,
-                        append=restart != 0,
-                        branching=branching,
-                        nrRealizations=nrRealizations,
-                    )
+                    self._write(grnsim, X[:: self.step], restart=restart)
                 # append some zeros
-                if "zeros" in writedir.name and real == 2:
-                    grnsim.write_data(
-                        noiseDyn * np.random.randn(500, 3),
-                        dir=writedir,
-                        noiseObs=noiseObs,
-                        append=restart != 0,
-                        branching=branching,
-                        nrRealizations=nrRealizations,
+                if "zeros" in self.writedir.name and real == 2:
+                    self._write(
+                        grnsim,
+                        self.noiseDyn * rng.standard_normal((500, 3)),
+                        restart=restart,
                     )
-                if real >= nrRealizations:
+                if real >= self.nrRealizations:
                     break
+            _check_nr_realizations(
+                self.model_key,
+                real=real,
+                nrRealizations=self.nrRealizations,
+                restart=restart,
+            )
         logg.debug(
             f"mean nr of offdiagonal edges {nrOffEdges_list.mean()} "
             f"compared to total nr {grnsim.dim * (grnsim.dim - 1) / 2.0}"
         )
 
-    # more complex models
-    else:
+    def _set_random_coupl(self, grnsim: GRNsim) -> int:
+        """Set a random coupling matrix on `grnsim`, return the nr of off-diagonal edges."""
+        Coupl = np.array(grnsim.Coupl)
+        for _sampleCoupl in range(10):
+            nrOffEdges = 0
+            for gp in range(grnsim.dim):
+                for g in range(grnsim.dim):
+                    # only consider off-diagonal edges
+                    if g != gp:
+                        Coupl[gp, g] = 0.7 if self.rng.random() < 0.4 else 0
+                        nrOffEdges += 1 if Coupl[gp, g] > 0 else 0
+                    else:
+                        Coupl[gp, g] = 0.7
+            # check that the coupling matrix does not have eigenvalues
+            # greater than 1, which would lead to an exploding var process
+            if max(sp.linalg.eig(Coupl)[0]) < 1:
+                break
+        grnsim.set_coupl(Coupl)
+        return nrOffEdges
+
+    def _sample_krumsiek11(self) -> None:
+        rng = self.rng
         initType = "random"
 
         dim = 11
-        step = 5
 
-        grnsim = GRNsim(dim=dim, initType=initType, model=model_key, params=params)
+        grnsim = GRNsim(
+            dim=dim, initType=initType, model=self.model_key, params=self.params
+        )
         Xsamples = []
-        for sample in range(maxNrSamples):
+        for _sample in range(self.maxNrSamples):
             # choose initial conditions such that branchings result
+            X0mean = None
             if initType == "branch":
-                X0mean = grnsim.branch_init_model1(tmax)
+                X0mean = grnsim.branch_init_model1(self.tmax)
                 if X0mean is None:
                     grnsim.set_coupl()
                     continue
             real = 0
-            for restart in range(nrRealizations + maxRestarts):
-                if initType == "branch":
-                    # vary initial conditions around mean
-                    X0 = X0mean + (0.05 * np.random.rand(dim) - 0.025 * np.ones(dim))
-                else:
-                    # generate random initial conditions within [0.3,0.7]
-                    X0 = 0.4 * np.random.rand(dim) + 0.3
-                if model_key in [5, 6]:
-                    X0 = np.array([0.3, 0.3, 0, 0, 0, 0])
-                if model_key in [7, 8, 9, 10]:
-                    X0 = 0.6 * np.random.rand(dim) + 0.2
-                    X0[2:] = np.zeros(4)
-                if "krumsiek11" in model_key:
+            for restart in range(self.nrRealizations + self.maxRestarts):
+                X0 = self._init_X0(dim=dim, initType=initType, X0mean=X0mean)
+                if "krumsiek11" in self.model_key:
                     X0 = np.zeros(dim)
                     X0[grnsim.varNames["Gata2"]] = 0.8
                     X0[grnsim.varNames["Pu.1"]] = 0.8
                     X0[grnsim.varNames["Cebpa"]] = 0.8
-                    X0 += 0.001 * np.random.randn(dim)
+                    X0 += 0.001 * rng.standard_normal(dim)
                     if False:
-                        switch_gene = restart - (nrRealizations - dim)
+                        switch_gene = restart - (self.nrRealizations - dim)
                         if switch_gene >= dim:
                             break
                         X0[switch_gene] = 0 if X0[switch_gene] > 0.1 else 0.8
-                X = grnsim.sim_model(tmax, X0=X0, noiseDyn=noiseDyn, restart=restart)
+                X = grnsim.sim_model(
+                    self.tmax, X0=X0, noiseDyn=self.noiseDyn, restart=restart
+                )
                 # check branching
                 check = True
-                if branching:
+                if self.branching:
                     check, Xsamples = _check_branching(X, Xsamples, restart)
                 if check:
                     real += 1
-                    grnsim.write_data(
-                        X[::step],
-                        dir=writedir,
-                        noiseObs=noiseObs,
-                        append=restart != 0,
-                        branching=branching,
-                        nrRealizations=nrRealizations,
-                    )
-                if real >= nrRealizations:
+                    self._write(grnsim, X[:: self.step], restart=restart)
+                if real >= self.nrRealizations:
                     break
-    # load the last simulation file
-    filename = None
-    for filename in writedir.glob("sim*.txt"):
-        pass
-    logg.info(f"reading simulation results {filename}")
-    adata = readwrite._read(
-        filename, first_column_names=True, suppress_cache_warning=True
-    )
-    adata.uns["tmax_write"] = tmax / step
-    return adata
+            _check_nr_realizations(
+                self.model_key,
+                real=real,
+                nrRealizations=self.nrRealizations,
+                restart=restart,
+            )
+
+    def _init_X0(
+        self, *, dim: int, initType: str, X0mean: np.ndarray | None
+    ) -> np.ndarray:
+        rng = self.rng
+        if initType == "branch":
+            # vary initial conditions around mean
+            X0 = X0mean + (0.05 * rng.random(dim) - 0.025 * np.ones(dim))
+        else:
+            # generate random initial conditions within [0.3,0.7]
+            X0 = 0.4 * rng.random(dim) + 0.3
+        if self.model_key in [5, 6]:
+            X0 = np.array([0.3, 0.3, 0, 0, 0, 0])
+        if self.model_key in [7, 8, 9, 10]:
+            X0 = 0.6 * rng.random(dim) + 0.2
+            X0[2:] = np.zeros(4)
+        return X0
 
 
-def write_data(
+def write_data(  # noqa: PLR0913
     X,
-    *,
     dir=Path("sim/test"),
+    *,
     append=False,
     header="",
-    varNames: Mapping[str, int] = MappingProxyType({}),
-    Adj=np.array([]),
-    Coupl=np.array([]),
-    boolRules: Mapping[str, str] = MappingProxyType({}),
+    varNames: Mapping[str, int] = frozendict({}),
+    Adj: np.ndarray | None = None,
+    Coupl: np.ndarray | None = None,
+    boolRules: Mapping[str, str] = frozendict({}),
     model="",
     modelType="",
     invTimeStep=1,
@@ -320,43 +359,27 @@ def write_data(
     # write files with adjacancy and coupling matrices
     if not append:
         if False:
-            if Adj.size > 0:
+            if Adj is not None:
                 # due to 'update formulation' of model, there
                 # is always a diagonal dependence
                 Adj = np.copy(Adj)
                 if "hill" in model:
                     for i in range(Adj.shape[0]):
                         Adj[i, i] = 1
-                np.savetxt(dir + "/adj_" + id + ".txt", Adj, header=header, fmt="%d")
-            if Coupl.size > 0:
-                np.savetxt(
-                    dir + "/coupl_" + id + ".txt", Coupl, header=header, fmt="%10.6f"
-                )
+                np.savetxt(f"{dir}/adj_{id}.txt", Adj, header=header, fmt="%d")
+            if Coupl is not None:
+                np.savetxt(f"{dir}/coupl_{id}.txt", Coupl, header=header, fmt="%10.6f")
         # write model file
-        if varNames and Coupl.size > 0:
-            with (dir / f"model_{id}.txt").open("w") as f:
-                f.write('# For each "variable = ", there must be a right hand side: \n')
-                f.write(
-                    "# either an empty string or a python-style logical expression \n"
-                )
-                f.write('# involving variable names, "or", "and", "(", ")". \n')
-                f.write("# The order of equations matters! \n")
-                f.write("# \n")
-                f.write("# modelType = " + modelType + "\n")
-                f.write("# invTimeStep = " + str(invTimeStep) + "\n")
-                f.write("# \n")
-                f.write("# boolean update rules: \n")
-                for k, v in boolRules.items():
-                    f.write(f"{k} = {v}\n")
-                # write coupling via names
-                f.write("# coupling list: \n")
-                names = list(varNames.keys())
-                for gp in range(dim):
-                    for g in range(dim):
-                        if np.abs(Coupl[gp, g]) > 1e-10:
-                            f.write(
-                                f"{names[gp]:10} {names[g]:10} {Coupl[gp, g]:10.3} \n"
-                            )
+        if varNames and Coupl is not None:
+            _write_model_file(
+                dir / f"model_{id}.txt",
+                varNames=varNames,
+                Coupl=Coupl,
+                boolRules=boolRules,
+                modelType=modelType,
+                invTimeStep=invTimeStep,
+                dim=dim,
+            )
     # write simulated data
     # the binary mode option in the following line is a fix for python 3
     # variable names
@@ -373,6 +396,37 @@ def write_data(
         )
 
 
+def _write_model_file(
+    path: Path,
+    *,
+    varNames: Mapping[str, int],
+    Coupl: np.ndarray,
+    boolRules: Mapping[str, str],
+    modelType: str,
+    invTimeStep: int,
+    dim: int,
+) -> None:
+    with path.open("w") as f:
+        f.write('# For each "variable = ", there must be a right hand side: \n')
+        f.write("# either an empty string or a python-style logical expression \n")
+        f.write('# involving variable names, "or", "and", "(", ")". \n')
+        f.write("# The order of equations matters! \n")
+        f.write("# \n")
+        f.write(f"# modelType = {modelType}\n")
+        f.write(f"# invTimeStep = {invTimeStep}\n")
+        f.write("# \n")
+        f.write("# boolean update rules: \n")
+        for k, v in boolRules.items():
+            f.write(f"{k} = {v}\n")
+        # write coupling via names
+        f.write("# coupling list: \n")
+        names = list(varNames.keys())
+        for gp in range(dim):
+            for g in range(dim):
+                if np.abs(Coupl[gp, g]) > 1e-10:
+                    f.write(f"{names[gp]:10} {names[g]:10} {Coupl[gp, g]:10.3} \n")
+
+
 class GRNsim:
     """Simlulation of stochastic dynamic systems.
 
@@ -381,7 +435,7 @@ class GRNsim:
     Also standard models are implemented.
     """
 
-    availModels = dict(
+    availModels: ClassVar = dict(
         krumsiek11=(
             "myeloid progenitor network, Krumsiek et al., PLOS One 6, e22649, "
             "\n      equations from Table 1 on page 3, "
@@ -403,7 +457,7 @@ class GRNsim:
         show=False,
         verbosity=0,
         Coupl=None,
-        params=MappingProxyType({}),
+        params=frozendict({}),
     ):
         """Initialize.
 
@@ -439,18 +493,17 @@ class GRNsim:
         # set the coupling matrix, and with that the adjacency matrix
         self.set_coupl(Coupl=Coupl)
         # seed
-        np.random.seed(params["seed"])
+        _if_legacy_apply_global(params["rng"])
         # header
-        self.header = "model = " + self.model.name + " \n"
+        self.header = f"model = {self.model.name} \n"
         # params
         self.params = params
 
     def sim_model(self, tmax, X0, noiseDyn=0, restart=0):
         """Simulate the model."""
         self.noiseDyn = noiseDyn
-        #
         X = np.zeros((tmax, self.dim))
-        X[0] = X0 + noiseDyn * np.random.randn(self.dim)
+        X[0] = X0 + noiseDyn * self.params["rng"].standard_normal(self.dim)
         # run simulation
         for t in range(1, tmax):
             if self.modelType == "hill":
@@ -462,7 +515,7 @@ class GRNsim:
                 raise ValueError(msg)
             X[t] = X[t - 1] + Xdiff
             # add dynamic noise
-            X[t] += noiseDyn * np.random.randn(self.dim)
+            X[t] += noiseDyn * self.params["rng"].standard_normal(self.dim)
         return X
 
     def Xdiff_hill(self, Xt):
@@ -559,38 +612,38 @@ class GRNsim:
             settings.m(0, "reading model", self.model)
         # read model
         boolRules = []
-        for line in self.model.open():
-            if line.startswith("#") and "modelType =" in line:
-                keyval = line
-                if "|" in line:
-                    keyval, type = line.split("|")[:2]
-                self.modelType = keyval.split("=")[1].strip()
-            if line.startswith("#") and "invTimeStep =" in line:
-                keyval = line
-                if "|" in line:
-                    keyval, type = line.split("|")[:2]
-                self.invTimeStep = float(keyval.split("=")[1].strip())
-            if not line.startswith("#"):
-                boolRules.append([s.strip() for s in line.split("=")])
-            if line.startswith("# coupling list:"):
-                break
+        with self.model.open() as f:
+            for line in f:
+                if line.startswith("#") and "modelType =" in line:
+                    keyval = line
+                    if "|" in line:
+                        keyval, _type = line.split("|")[:2]
+                    self.modelType = keyval.split("=")[1].strip()
+                if line.startswith("#") and "invTimeStep =" in line:
+                    keyval = line
+                    if "|" in line:
+                        keyval, _type = line.split("|")[:2]
+                    self.invTimeStep = float(keyval.split("=")[1].strip())
+                if not line.startswith("#"):
+                    boolRules.append([s.strip() for s in line.split("=")])
+                if line.startswith("# coupling list:"):
+                    break
         self.dim = len(boolRules)
         self.boolRules = dict(boolRules)
         self.varNames = {s: i for i, s in enumerate(self.boolRules.keys())}
         names = self.varNames
         # read couplings via names
         self.Coupl = np.zeros((self.dim, self.dim))
-        boolContinue = True
-        for (
-            line
-        ) in self.model.open():  # open(self.model.replace('/model','/couplList')):
-            if line.startswith("# coupling list:"):
-                boolContinue = False
-            if boolContinue:
-                continue
-            if not line.startswith("#"):
-                gps, gs, val = line.strip().split()
-                self.Coupl[int(names[gps]), int(names[gs])] = float(val)
+        reading = False
+        with self.model.open() as f:
+            for line in f:  # open(self.model.replace('/model','/couplList')):
+                if line.startswith("# coupling list:"):
+                    reading = True
+                if not reading:
+                    continue
+                if not line.startswith("#"):
+                    gps, gs, val = line.strip().split()
+                    self.Coupl[int(names[gps]), int(names[gs])] = float(val)
         # adjancecy matrices
         self.Adj_signed = np.sign(self.Coupl)
         self.Adj = np.abs(np.array(self.Adj_signed))
@@ -598,7 +651,7 @@ class GRNsim:
         # version of the discrete model)
         self.build_boolCoeff()
 
-    def set_coupl(self, Coupl=None):
+    def set_coupl(self, Coupl=None) -> None:
         """Construct the coupling matrix (and adjacancy matrix) from predefined models or via sampling."""
         self.varNames = {str(i): i for i in range(self.dim)}
         if self.model not in self.availModels and Coupl is None:
@@ -606,13 +659,14 @@ class GRNsim:
         elif "var" in self.model.name:
             # vector auto regressive process
             self.Coupl = Coupl
-            self.boolRules = {s: "" for s in self.varNames}
+            self.boolRules = dict.fromkeys(self.varNames, "")
             names = list(self.varNames.keys())
             for gp in range(self.dim):
-                pas = []
-                for g in range(self.dim):
-                    if np.abs(self.Coupl[gp, g] > 1e-10):
-                        pas.append(names[g])
+                pas = [
+                    names[g]
+                    for g in range(self.dim)
+                    if np.abs(self.Coupl[gp, g] > 1e-10)
+                ]
                 self.boolRules[names[gp]] = "".join(
                     pas[:1] + [" or " + pa for pa in pas[1:]]
                 )
@@ -620,25 +674,25 @@ class GRNsim:
         elif self.model in ["6", "7", "8", "9", "10"]:
             self.Adj_signed = np.zeros((self.dim, self.dim))
             n_sinknodes = 2
-            #             sinknodes = np.random.choice(self.dim, n_sinknodes, replace=False)
+            #             sinknodes = rng.choice(self.dim, n_sinknodes, replace=False)
             sinknodes = np.array([0, 1])
             # assume sinknodes have feeback
             self.Adj_signed[sinknodes, sinknodes] = np.ones(n_sinknodes)
             #             # allow negative feedback
             #             if self.model == 10:
-            #                 plus_minus = (np.random.randint(0,2,n_sinknodes) - 0.5)*2
-            #                 self.Adj_signed[sinknodes,sinknodes] = plus_minus
+            #                 plus_minus = (rng.integers(0, 2, n_sinknodes) - 0.5) * 2
+            #                 self.Adj_signed[sinknodes, sinknodes] = plus_minus
             leafnodes = np.array(sinknodes)
             availnodes = np.array([i for i in range(self.dim) if i not in sinknodes])
             #             settings.m(0,leafnodes,availnodes)
             while len(availnodes) != 0:
                 # parent
-                parent_idx = np.random.choice(
+                parent_idx = self.params["rng"].choice(
                     np.arange(0, len(leafnodes)), size=1, replace=False
                 )
                 parent = leafnodes[parent_idx]
                 # children
-                children_ids = np.random.choice(
+                children_ids = self.params["rng"].choice(
                     np.arange(0, len(availnodes)), size=2, replace=False
                 )
                 children = availnodes[children_ids]
@@ -661,25 +715,24 @@ class GRNsim:
         else:
             self.Adj = np.zeros((self.dim, self.dim))
             for i in range(self.dim):
-                indep = np.random.binomial(1, self.p_indep)
+                indep = self.params["rng"].binomial(1, self.p_indep)
                 if indep == 0:
                     # this number includes parents (other variables)
                     # and the variable itself, therefore its
                     # self.maxnpar+2 in the following line
-                    nr = np.random.randint(1, self.maxnpar + 2)
-                    j_par = np.random.choice(
+                    nr = self.params["rng"].integers(1, self.maxnpar + 2)
+                    j_par = self.params["rng"].choice(
                         np.arange(0, self.dim), size=nr, replace=False
                     )
                     self.Adj[i, j_par] = 1
                 else:
                     self.Adj[i, i] = 1
-        #
         self.Adj = np.abs(np.array(self.Adj_signed))
         # settings.m(0,self.Adj)
 
     def set_coupl_old(self):
         """Sample a coupling matrix using the adjacency matrix."""
-        if self.model == "krumsiek11" or self.model == "var":
+        if self.model in {"krumsiek11", "var"}:
             # we already built the coupling matrix in set_coupl20()
             return
         self.Coupl = np.zeros((self.dim, self.dim))
@@ -688,11 +741,11 @@ class GRNsim:
                 # if there is a 1 in Adj, specify co and antiregulation
                 # and strength of regulation
                 if a != 0:
-                    co_anti = np.random.randint(2)
+                    co_anti = self.params["rng"].integers(2)
                     # set a lower bound for the coupling parameters
                     # they ought not to be smaller than 0.1
                     # and not be larger than 0.4
-                    self.Coupl[i, j] = 0.0 * np.random.rand() + 0.1
+                    self.Coupl[i, j] = 0.0 * self.params["rng"].random() + 0.1
                     # set sign for coupling
                     if co_anti == 1:
                         self.Coupl[i, j] *= -1
@@ -765,22 +818,19 @@ class GRNsim:
             settings.m(
                 0,
                 "... either no fixed point in [0,1]^2! \n"
-                + "    or fixed point is too close to bounds",
+                "    or fixed point is too close to bounds",
             )
             return None
-        #
         XbackUp = self.sim_model_backwards(
             tmax=tmax / 3, X0=Xfix + np.array([0.02, -0.02])
         )
         XbackDo = self.sim_model_backwards(
             tmax=tmax / 3, X0=Xfix + np.array([-0.02, -0.02])
         )
-        #
         Xup = self.sim_model(tmax=tmax, X0=XbackUp[0])
         Xdo = self.sim_model(tmax=tmax, X0=XbackDo[0])
         # compute mean
         X0mean = 0.5 * (Xup[0] + Xdo[0])
-        #
         if np.min(X0mean) < 0.025 or np.max(X0mean) > 0.975:
             settings.m(0, "... initial point is too close to bounds")
             return None
@@ -798,7 +848,8 @@ class GRNsim:
         Returns list of parents.
         """
         rule_pa = (
-            rule.replace("(", "")
+            rule
+            .replace("(", "")
             .replace(")", "")
             .replace("or", "")
             .replace("and", "")
@@ -816,14 +867,11 @@ class GRNsim:
                 settings.m(0, "list of available variables:")
                 settings.m(0, list(self.varNames.keys()))
                 message = (
-                    'processing of rule "'
-                    + rule
-                    + " yields an invalid parent: "
-                    + pa
-                    + " | check whether the syntax is correct: \n"
-                    + 'only python expressions "(",")","or","and","not" '
-                    + "are allowed, variable names and expressions have to be separated "
-                    + "by white spaces"
+                    f"processing of rule {rule!r} yields an invalid parent: {pa} "
+                    "| check whether the syntax is correct: \n"
+                    'only python expressions "(",")","or","and","not" '
+                    "are allowed, variable names and expressions have to be separated "
+                    "by white spaces"
                 )
                 raise ValueError(message)
             if pa in pa_old:
@@ -838,7 +886,6 @@ class GRNsim:
         self.boolCoeff = {s: [] for s in self.varNames}
         # parents
         self.pas = {s: [] for s in self.varNames}
-        #
         for key, rule in self.boolRules.items():
             self.pas[key] = self.parents_from_boolRule(rule)
             pasIndices = [self.varNames[pa] for pa in self.pas[key]]
@@ -848,10 +895,9 @@ class GRNsim:
                     if np.abs(self.Coupl[self.varNames[key], g]) < 1e-10:
                         msg = f"specify coupling value for {key} <- {g}"
                         raise ValueError(msg)
-                else:
-                    if np.abs(self.Coupl[self.varNames[key], g]) > 1e-10:
-                        msg = f"there should be no coupling value for {key} <- {g}"
-                        raise ValueError(msg)
+                elif np.abs(self.Coupl[self.varNames[key], g]) > 1e-10:
+                    msg = f"there should be no coupling value for {key} <- {g}"
+                    raise ValueError(msg)
             if self.verbosity > 1:
                 settings.m(0, "..." + key)
                 settings.m(0, rule)
@@ -862,7 +908,6 @@ class GRNsim:
             ):
                 if self.process_rule(rule, self.pas[key], tuple):
                     self.boolCoeff[key].append(tuple)
-            #
             if self.verbosity > 1:
                 settings.m(0, self.boolCoeff[key])
 
@@ -885,18 +930,18 @@ class GRNsim:
     ):
         header = self.header
         tmax = int(X.shape[0])
-        header += "tmax = " + str(tmax) + "\n"
-        header += "branching = " + str(branching) + "\n"
-        header += "nrRealizations = " + str(nrRealizations) + "\n"
-        header += "noiseObs = " + str(noiseObs) + "\n"
-        header += "noiseDyn = " + str(self.noiseDyn) + "\n"
-        header += "seed = " + str(seed) + "\n"
+        header += f"tmax = {tmax}\n"
+        header += f"branching = {branching}\n"
+        header += f"nrRealizations = {nrRealizations}\n"
+        header += f"noiseObs = {noiseObs}\n"
+        header += f"noiseDyn = {self.noiseDyn}\n"
+        header += f"seed = {seed}\n"
         # add observational noise
-        X += noiseObs * np.random.randn(tmax, self.dim)
+        X += noiseObs * self.params["rng"].standard_normal((tmax, self.dim))
         # call helper function
         write_data(
             X,
-            dir=dir,
+            dir,
             append=append,
             header=header,
             varNames=self.varNames,
@@ -907,6 +952,26 @@ class GRNsim:
             boolRules=self.boolRules,
             invTimeStep=self.invTimeStep,
         )
+
+
+def _check_nr_realizations(
+    model_key: str, *, real: int, nrRealizations: int, restart: int
+) -> None:
+    """Guard against writing fewer realizations than requested.
+
+    Realizations that don’t reach an attractor within `tmax` steps can make
+    :func:`_check_branching` reject every subsequent realization,
+    which used to silently yield a truncated data matrix.
+    """
+    if real >= nrRealizations:
+        return
+    msg = (
+        f"Simulating model {model_key!r} yielded only {real} of the requested "
+        f"{nrRealizations} branching realizations in {restart + 1} restarts. "
+        "Try increasing `tmax` so realizations reach an attractor, "
+        "or use a different `rng`."
+    )
+    raise RuntimeError(msg)
 
 
 def _check_branching(
@@ -952,352 +1017,3 @@ def _check_branching(
             Xsamples.append(X)
     logg.debug(f"realization {restart}: {'' if check else 'no'} new branch")
     return check, Xsamples
-
-
-def check_nocycles(Adj: np.ndarray, verbosity: int = 2) -> bool:
-    """Check that there are no cycles in graph described by adjacancy matrix.
-
-    Parameters
-    ----------
-    Adj
-        adjancancy matrix of dimension (dim, dim)
-
-    Returns
-    -------
-    True if there is no cycle, False otherwise.
-
-    """
-    dim = Adj.shape[0]
-    for g in range(dim):
-        v = np.zeros(dim)
-        v[g] = 1
-        for i in range(dim):
-            v = Adj.dot(v)
-            if v[g] > 1e-10:
-                if verbosity > 2:
-                    settings.m(0, Adj)
-                    settings.m(
-                        0,
-                        "contains a cycle of length",
-                        i + 1,
-                        "starting from node",
-                        g,
-                        "-> reject",
-                    )
-                return False
-    return True
-
-
-def sample_coupling_matrix(
-    dim: int = 3, connectivity: float = 0.5
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
-    """Sample coupling matrix.
-
-    Checks that returned graphs contain no self-cycles.
-
-    Parameters
-    ----------
-    dim
-        dimension of coupling matrix.
-    connectivity
-        fraction of connectivity, fully connected means 1.,
-        not-connected means 0, in the case of fully connected, one has
-        dim*(dim-1)/2 edges in the graph.
-
-    Returns
-    -------
-    coupl
-        coupling matrix
-    adj
-        adjancancy matrix
-    adj_signed
-        signed adjacancy matrix
-    n_edges
-        Number of edges
-
-    """
-    max_trial = 10
-    check = False
-    for trial in range(max_trial):
-        # random topology for a given connectivity / edge density
-        Coupl = np.zeros((dim, dim))
-        n_edges = 0
-        for gp in range(dim):
-            for g in range(dim):
-                if gp == g:
-                    continue
-                # need to have the factor 0.5, otherwise
-                # connectivity=1 would lead to dim*(dim-1) edges
-                if np.random.rand() < 0.5 * connectivity:
-                    Coupl[gp, g] = 0.7
-                    n_edges += 1
-        # obtain adjacancy matrix
-        Adj_signed = np.zeros((dim, dim), dtype="int_")
-        Adj_signed = np.sign(Coupl)
-        Adj = np.abs(Adj_signed)
-        # check for cycles and whether there is at least one edge
-        if check_nocycles(Adj) and n_edges > 0:
-            check = True
-            break
-    if not check:
-        msg = f"did not find graph without cycles after {max_trial} trials"
-        raise ValueError(msg)
-    return Coupl, Adj, Adj_signed, n_edges
-
-
-class StaticCauseEffect:
-    """Simulates static data to investigate structure learning."""
-
-    availModels = dict(
-        line="y = αx \n",
-        noise="y = noise \n",
-        absline="y = |x| \n",
-        parabola="y = αx² \n",
-        sawtooth="y = x - |x| \n",
-        tanh="y = tanh(x) \n",
-        combi="combinatorial regulation \n",
-    )
-
-    def __init__(self):
-        # define a set of available functions
-        self.funcs = dict(
-            line=lambda x: x,
-            noise=lambda x: 0,
-            absline=np.abs,
-            parabola=lambda x: x**2,
-            sawtooth=lambda x: 0.5 * x - np.floor(0.5 * x),
-            tanh=lambda x: np.tanh(2 * x),
-        )
-
-    def sim_givenAdj(self, Adj: np.ndarray, model="line"):
-        """Simulate data given only an adjacancy matrix and a model.
-
-        The model is a bivariate funtional dependence. The adjacancy matrix
-        needs to be acyclic.
-
-        Parameters
-        ----------
-        Adj
-            adjacancy matrix of shape (dim,dim).
-
-        Returns
-        -------
-        Data array of shape (n_samples,dim).
-
-        """
-        # nice examples
-        examples = [  # noqa: F841 TODO We are really unsure whether this is needed.
-            dict(
-                func="sawtooth",
-                gdist="uniform",
-                sigma_glob=1.8,
-                sigma_noise=0.1,
-            )
-        ]
-
-        # nr of samples
-        n_samples = 100
-
-        # noise
-        sigma_glob = 1.8
-        sigma_noise = 0.4
-
-        # coupling function / model
-        func = self.funcs[model]
-
-        # glob distribution
-        sourcedist = "uniform"
-
-        # loop over source nodes
-        dim = Adj.shape[0]
-        X = np.zeros((n_samples, dim))
-        # source nodes have no parents themselves
-        nrpar = 0
-        children = list(range(dim))
-        parents = []
-        for gp in range(dim):
-            if Adj[gp, :].sum() == nrpar:
-                if sourcedist == "gaussian":
-                    X[:, gp] = np.random.normal(0, sigma_glob, n_samples)
-                if sourcedist == "uniform":
-                    X[:, gp] = np.random.uniform(-sigma_glob, sigma_glob, n_samples)
-                parents.append(gp)
-                children.remove(gp)
-
-        # all of the following guarantees for 3 dim, that we generate the data
-        # in the correct sequence
-        # then compute all nodes that have 1 parent, then those with 2 parents
-        children_sorted = []
-        nrchildren_par = np.zeros(dim)
-        nrchildren_par[0] = len(parents)
-        for nrpar in range(1, dim):
-            # loop over child nodes
-            for gp in children:
-                if Adj[gp, :].sum() == nrpar:
-                    children_sorted.append(gp)
-                    nrchildren_par[nrpar] += 1
-        # if there is more than a child with a single parent
-        # order these children (there are two in three dim)
-        # by distance to the source/parent
-        if nrchildren_par[1] > 1 and Adj[children_sorted[0], parents[0]] == 0:
-            help = children_sorted[0]
-            children_sorted[0] = children_sorted[1]
-            children_sorted[1] = help
-
-        for gp in children_sorted:
-            for g in range(dim):
-                if Adj[gp, g] > 0:
-                    X[:, gp] += 1.0 / Adj[gp, :].sum() * func(X[:, g])
-            X[:, gp] += np.random.normal(0, sigma_noise, n_samples)
-
-        #         fig = pl.figure()
-        #         fig.add_subplot(311)
-        #         pl.plot(X[:,0],X[:,1],'.',mec='white')
-        #         fig.add_subplot(312)
-        #         pl.plot(X[:,1],X[:,2],'.',mec='white')
-        #         fig.add_subplot(313)
-        #         pl.plot(X[:,2],X[:,0],'.',mec='white')
-        #         pl.show()
-
-        return X
-
-    def sim_combi(self):
-        """Simulate data to model combi regulation."""
-        n_samples = 500
-        sigma_glob = 1.8
-
-        X = np.zeros((n_samples, 3))
-
-        X[:, 0] = np.random.uniform(-sigma_glob, sigma_glob, n_samples)
-        X[:, 1] = np.random.uniform(-sigma_glob, sigma_glob, n_samples)
-
-        func = self.funcs["tanh"]
-
-        # XOR type
-        #         X[:,2] = (func(X[:,0])*sp.stats.norm.pdf(X[:,1],0,0.2)
-        #                   + func(X[:,1])*sp.stats.norm.pdf(X[:,0],0,0.2))
-        # AND type / diagonal
-        #         X[:,2] = (func(X[:,0]+X[:,1])*sp.stats.norm.pdf(X[:,1]-X[:,0],0,0.2))
-        # AND type / horizontal
-        X[:, 2] = func(X[:, 0]) * sp.stats.norm.cdf(X[:, 1], 1, 0.2)
-
-        pl.scatter(  # noqa: F821  TODO Fix me
-            X[:, 0], X[:, 1], c=X[:, 2], edgecolor="face"
-        )
-        pl.show()  # noqa: F821  TODO Fix me
-
-        pl.plot(X[:, 1], X[:, 2], ".")  # noqa: F821  TODO Fix me
-        pl.show()  # noqa: F821  TODO Fix me
-
-        return X
-
-
-def sample_static_data(model, dir, verbosity=0):
-    # fraction of connectivity as compared to fully connected
-    # in one direction, which amounts to dim*(dim-1)/2 edges
-    connectivity = 0.8
-    dim = 3
-    n_Coupls = 50
-    model = model.replace("static-", "")
-    np.random.seed(0)
-
-    if model != "combi":
-        n_edges = np.zeros(n_Coupls)
-        for icoupl in range(n_Coupls):
-            Coupl, Adj, Adj_signed, n_e = sample_coupling_matrix(dim, connectivity)
-            if verbosity > 1:
-                settings.m(0, icoupl)
-                settings.m(0, Adj)
-            n_edges[icoupl] = n_e
-            # sample data
-            X = StaticCauseEffect().sim_givenAdj(Adj, model)
-            write_data(X, dir, Adj=Adj)
-        settings.m(0, "mean edge number:", n_edges.mean())
-
-    else:
-        X = StaticCauseEffect().sim_combi()
-        Adj = np.zeros((3, 3))
-        Adj[2, 0] = Adj[2, 1] = 0
-        write_data(X, dir, Adj=Adj)
-
-
-if __name__ == "__main__":
-    import argparse
-
-    #     epilog = ('    1: 2dim, causal direction X_1 -> X_0, constraint signs\n'
-    #               + '    2: 2dim, causal direction X_1 -> X_0, arbitrary signs\n'
-    #               + '    3: 2dim, causal direction X_1 <-> X_0, arbitrary signs\n'
-    #               + '    4: 2dim, mix of model 2 and 3\n'
-    #               + '    5: 6dim double toggle switch\n'
-    #               + '    6: two independent evolutions without repression, sync.\n'
-    #               + '    7: two independent evolutions without repression, random init\n'
-    #               + '    8: two independent evolutions directed repression, random init\n'
-    #               + '    9: two independent evolutions mutual repression, random init\n'
-    #               + '   10: two indep. evol., diff. self-loops possible, mut. repr., rand init\n')
-    epilog = ""
-    for k, v in StaticCauseEffect.availModels.items():
-        epilog += "    static-" + k + ": " + v
-    for k, v in GRNsim.availModels.items():
-        epilog += "    " + k + ": " + v
-    # command line options
-    p = argparse.ArgumentParser(
-        description=(
-            "Simulate stochastic discrete-time dynamical systems,\n"
-            "in particular gene regulatory networks."
-        ),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=(
-            "  MODEL: specify one of the following models, or one of \n"
-            '    the filenames (without ".txt") in the directory "models" \n' + epilog
-        ),
-    )
-    aa = p.add_argument
-    dir_arg = aa(
-        "--dir",
-        required=True,
-        type=str,
-        default="",
-        help=(
-            "specify directory to store data, "
-            + ' must start with "sim/MODEL_...", see possible values for MODEL below '
-        ),
-    )
-    aa("--show", action="store_true", help="show plots")
-    aa(
-        "--verbosity",
-        type=int,
-        default=0,
-        help="specify integer > 0 to get more output [default 0]",
-    )
-    args = p.parse_args()
-
-    # run checks on output directory
-    dir = Path(args.dir)
-    if not dir.resolve().parent.name == "sim":
-        raise argparse.ArgumentError(
-            dir_arg,
-            "The parent directory of the --dir argument needs to be named 'sim'",
-        )
-    else:
-        model = dir.name.split("_")[0]
-        settings.m(0, f"...model is: {model!r}")
-    if dir.is_dir() and "test" not in str(dir):
-        message = (
-            f"directory {dir} already exists, "
-            "remove it and continue? [y/n, press enter]"
-        )
-        if str(input(message)) != "y":
-            settings.m(0, "    ...quit program execution")
-            sys.exit()
-        else:
-            settings.m(0, "   ...removing directory and continuing...")
-            shutil.rmtree(dir)
-
-    settings.m(0, model)
-    settings.m(0, dir)
-
-    # sample data
-    if "static" in model:
-        sample_static_data(model=model, dir=dir, verbosity=args.verbosity)
-    else:
-        sample_dynamic_data(model=model, dir=dir)

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from scverse_misc import Deprecation, deprecated
+
 from ..._settings import settings
 
 if TYPE_CHECKING:
@@ -13,7 +15,13 @@ if TYPE_CHECKING:
     from anndata import AnnData
 
 
-def mnn_correct(
+@deprecated(
+    Deprecation(
+        "1.13.0",
+        "For batch correction, use :func:`scanpy.pp.bbknn` or :func:`scanpy.pp.combat` instead.",
+    )
+)
+def mnn_correct(  # noqa: PLR0913
     *datas: AnnData | np.ndarray,
     var_index: Collection[str] | None = None,
     var_subset: Collection[str] | None = None,
@@ -68,13 +76,13 @@ def mnn_correct(
         correction. Typically, a list of highly variable genes (HVGs).
         When set to `None`, uses all vars.
     batch_key
-        The `batch_key` for :meth:`~anndata.AnnData.concatenate`.
+        The `batch_key` for :func:`~anndata.concat`.
         Only valid when `do_concatenate` and supplying `AnnData` objects.
     index_unique
-        The `index_unique` for :meth:`~anndata.AnnData.concatenate`.
+        The `index_unique` for :func:`~anndata.concat`.
         Only valid when `do_concatenate` and supplying `AnnData` objects.
     batch_categories
-        The `batch_categories` for :meth:`~anndata.AnnData.concatenate`.
+        The `batch_categories` for :func:`~anndata.concat`.
         Only valid when `do_concatenate` and supplying AnnData objects.
     k
         Number of mutual nearest neighbors.
@@ -111,7 +119,7 @@ def mnn_correct(
         :attr:`~anndata.AnnData.raw` attribute.
     n_jobs
         The number of jobs. When set to `None`, automatically uses
-        :attr:`scanpy._settings.ScanpyConfig.n_jobs`.
+        :attr:`scanpy.settings.n_jobs`.
     kwargs
         optional keyword arguments for irlb.
 
@@ -132,9 +140,9 @@ def mnn_correct(
     try:
         import mnnpy
         from mnnpy import mnn_correct
-    except ImportError:
-        msg = "Please install the package mnnpy (https://github.com/chriscainx/mnnpy). "
-        raise ImportError(msg)
+    except ImportError as e:
+        e.add_note("Please install `mnnpy` and try again.")
+        raise
 
     n_jobs = settings.n_jobs if n_jobs is None else n_jobs
 

@@ -3,95 +3,111 @@
 from __future__ import annotations
 
 import contextlib
+import sys
 from collections.abc import Mapping
+from inspect import signature
 from textwrap import indent
-from types import MappingProxyType
-from typing import TYPE_CHECKING, NamedTuple, TypedDict
-from warnings import warn
+from typing import TYPE_CHECKING
+
+if sys.version_info < (3, 15):
+    from types import MappingProxyType as frozendict  # noqa: N813
 
 import numpy as np
 import scipy
-from scipy.sparse import issparse
-from sklearn.utils import check_random_state
+from fast_array_utils.types import HasArrayNamespace
+from packaging.version import Version
+from scipy import sparse
+from scverse_misc import Deprecation, deprecated_arg
 
 from .. import _utils
 from .. import logging as logg
-from .._compat import old_positionals
-from .._settings import settings
-from .._utils import NeighborsView, _doc_params, get_literal_vals
+from .._compat import CSBase, CSRBase, SpBase, pkg_version, warn
+from .._docs import DEPR_KEY_ADDED, DEPR_NEIGHBORS_KEY, doc_rng
+from .._keys import _EmbeddingKeys, _existing_preset_keys
+from .._utils import _doc_params, get_literal_vals, own_deprecations
+from .._utils.random import _accepts_legacy_random_state, _LegacyRng
+from ..get._out import (
+    _dest,
+    _dest_key,
+    _out_dests,
+    _write_dests,
+    deprecated_copy,
+)
+from ..get._uns import _use_to_uns
+from ..get._use import _resolve_obs
 from . import _connectivity
 from ._common import (
+    NEIGHBORS_KINDS,
+    _get_indices_distances_from_dense_matrix,
     _get_indices_distances_from_sparse_matrix,
+    _get_metadata,
     _get_sparse_matrix_from_indices_distances,
+    _make_transformer,
+    _neighbors_dests,
+    _neighbors_view,
 )
-from ._doc import doc_n_pcs, doc_use_rep
-from ._types import _KnownTransformer, _Method
+from ._connectivity import umap
+from ._doc import doc_n_pcs, doc_out_key_added, doc_use_rep
+from ._types import KwdsForTransformer, NeighborsResult, _Method
 
 if TYPE_CHECKING:
     from collections.abc import Callable, MutableMapping
-    from typing import Any, Literal, NotRequired
+    from typing import Any, Literal
 
     from anndata import AnnData
     from igraph import Graph
-    from scipy.sparse import csr_matrix
+    from numpy.typing import NDArray
 
-    from .._compat import _LegacyRandom
-    from ._types import KnnTransformerLike, _Metric, _MetricFn
-
-
-RPForestDict = Mapping[str, Mapping[str, np.ndarray]]
-
-N_DCS = 15  # default number of diffusion components
-# Backwards compat, constants should be defined in only one place.
-N_PCS = settings.N_PCS
-
-
-class KwdsForTransformer(TypedDict):
-    """Keyword arguments passed to a _KnownTransformer.
-
-    IMPORTANT: when changing the parameters set here,
-    update the “*ignored*” part in the parameter docs!
-    """
-
-    n_neighbors: int
-    metric: _Metric | _MetricFn
-    metric_params: Mapping[str, Any]
-    random_state: _LegacyRandom
+    from .._utils import NeighborsView
+    from .._utils.random import RNGLike, SeedLike
+    from ..get._types import GraphAcc, MultiAcc, RepAcc
+    from ._types import (
+        KnnTransformerLike,
+        NeighborsOut,
+        RPForestDict,
+        _KnownTransformer,
+        _Metric,
+        _MetricFn,
+    )
 
 
-class NeighborsParams(TypedDict):  # noqa: D101
-    n_neighbors: int
-    method: _Method
-    random_state: _LegacyRandom
-    metric: _Metric | _MetricFn
-    metric_kwds: NotRequired[Mapping[str, Any]]
-    use_rep: NotRequired[str]
-    n_pcs: NotRequired[int]
+SCIPY_1_17 = pkg_version("scipy") >= Version("1.17")
 
 
-@_doc_params(n_pcs=doc_n_pcs, use_rep=doc_use_rep)
-def neighbors(
+@_doc_params(n_pcs=doc_n_pcs, use_rep=doc_use_rep, rng=doc_rng, out=doc_out_key_added)
+@_accepts_legacy_random_state(_DEFAULT_SEED := 0)
+@deprecated_arg("use_rep", Deprecation("1.13.0", "Use `use` instead."))
+@deprecated_arg("key_added", DEPR_KEY_ADDED)
+@deprecated_copy
+def neighbors(  # noqa: PLR0913
     adata: AnnData,
     n_neighbors: int = 15,
     n_pcs: int | None = None,
     *,
+    distances: np.ndarray | SpBase | None = None,
+    use: RepAcc | str | None = None,
     use_rep: str | None = None,
     knn: bool = True,
     method: _Method = "umap",
     transformer: KnnTransformerLike | _KnownTransformer | None = None,
-    metric: _Metric | _MetricFn = "euclidean",
-    metric_kwds: Mapping[str, Any] = MappingProxyType({}),
-    random_state: _LegacyRandom = 0,
+    metric: _Metric | _MetricFn | None = None,
+    metric_kwds: Mapping[str, Any] = frozendict({}),
+    rng: SeedLike | RNGLike | None = None,
+    out: GraphAcc | str | NeighborsOut | bool = False,
+    # deprecated
     key_added: str | None = None,
     copy: bool = False,
-) -> AnnData | None:
+) -> AnnData | NeighborsResult | None:
     """Compute the nearest neighbors distance matrix and a neighborhood graph of observations :cite:p:`McInnes2018`.
 
-    The neighbor search efficiency of this heavily relies on UMAP :cite:p:`McInnes2018`,
-    which also provides a method for estimating connectivities of data points -
-    the connectivity of the manifold (`method=='umap'`). If `method=='gauss'`,
-    connectivities are computed according to :cite:t:`Coifman2005`, in the adaption of
-    :cite:t:`Haghverdi2016`.
+    The computation proceeds in two independent stages.
+    First, a k-nearest neighbor (kNN) search produces the distance matrix via the estimator passed as ``transformer``.
+    Second, connectivities are derived from the kNN search output by the kernel selected via ``method``.
+    The two stages are controlled by independent parameters:
+    ``transformer`` selects the kNN search backend,
+    ``method`` selects the connectivity kernel.
+
+    .. array-support:: pp.neighbors
 
     Parameters
     ----------
@@ -106,7 +122,7 @@ def neighbors(
         is `False`, a Gaussian kernel width is set to the distance of the
         `n_neighbors` neighbor.
 
-        *ignored if ``transformer`` is an instance.*
+        *ignored if* ``transformer`` *is an instance.*
     {n_pcs}
     {use_rep}
     knn
@@ -115,10 +131,14 @@ def neighbors(
         Kernel to assign low weights to neighbors more distant than the
         `n_neighbors` nearest neighbor.
     method
-        Use 'umap' :cite:p:`McInnes2018` or 'gauss' (Gauss kernel following :cite:t:`Coifman2005`
-        with adaptive width :cite:t:`Haghverdi2016`) for computing connectivities.
+        Kernel that derives connectivities from the kNN search output.
+        The choice is independent of the kNN search backend,
+        which is controlled by ``transformer``.
+        Use 'umap' :cite:p:`McInnes2018`,
+        'gauss' (Gauss kernel following :cite:t:`Coifman2005` with adaptive width :cite:t:`Haghverdi2016`),
+        or 'jaccard' (Jaccard kernel as in PhenoGraph, :cite:t:`Levine2015`).
     transformer
-        Approximate kNN search implementation following the API of
+        kNN search backend following the API of
         :class:`~sklearn.neighbors.KNeighborsTransformer`.
         See :doc:`/how-to/knn-transformers` for more details.
         Also accepts the following known options:
@@ -129,44 +149,35 @@ def neighbors(
             :class:`~pynndescent.pynndescent_.PyNNDescentTransformer`
         `'pynndescent'`
             :class:`~pynndescent.pynndescent_.PyNNDescentTransformer`
-        `'rapids'`
-            A transformer based on :class:`cuml.neighbors.NearestNeighbors`.
-
-            .. deprecated:: 1.10.0
-               Use :func:`rapids_singlecell.pp.neighbors` instead.
     metric
         A known metric’s name or a callable that returns a distance.
+        If `distances` is given, this parameter is simply stored in `.uns` (see below),
+        otherwise defaults to `'euclidean'`.
 
-        *ignored if ``transformer`` is an instance.*
+        *ignored if* ``transformer`` *is an instance.*
     metric_kwds
         Options for the metric.
 
-        *ignored if ``transformer`` is an instance.*
-    random_state
-        A numpy random seed.
+        *ignored if* ``transformer`` *is an instance.*
+    {rng}
 
-        *ignored if ``transformer`` is an instance.*
-    key_added
-        If not specified, the neighbors data is stored in `.uns['neighbors']`,
-        distances and connectivities are stored in `.obsp['distances']` and
-        `.obsp['connectivities']` respectively.
-        If specified, the neighbors data is added to .uns[key_added],
-        distances are stored in `.obsp[key_added+'_distances']` and
-        connectivities in `.obsp[key_added+'_connectivities']`.
+        *ignored if* ``transformer`` *is an instance.*
+    {out}
     copy
         Return a copy instead of writing to adata.
 
     Returns
     -------
-    Returns `None` if `copy=False`, else returns an `AnnData` object. Sets the following fields:
+    Returns the outputs if `out=True`, else `None`.
+    By default sets the following fields (see `out` for others):
 
-    `adata.obsp['distances' | key_added+'_distances']` : :class:`scipy.sparse.csr_matrix` (dtype `float`)
-        Distance matrix of the nearest neighbors search. Each row (cell) has `n_neighbors`-1 non-zero entries. These are the distances to their `n_neighbors`-1 nearest neighbors (excluding the cell itself).
-    `adata.obsp['connectivities' | key_added+'_connectivities']` : :class:`scipy.sparse._csr.csr_matrix` (dtype `float`)
+    `adata.obsp['connectivities']` : :class:`scipy.sparse.csr_matrix` (dtype `float`)
         Weighted adjacency matrix of the neighborhood graph of data
         points. Weights should be interpreted as connectivities.
-    `adata.uns['neighbors' | key_added]` : :class:`dict`
-        neighbors parameters.
+    `adata.obsp['distances']` : :class:`scipy.sparse.csr_matrix` (dtype `float`)
+        Distance matrix of the nearest neighbors search. Each row (cell) has `n_neighbors`-1 non-zero entries. These are the distances to their `n_neighbors`-1 nearest neighbors (excluding the cell itself).
+    `adata.uns['neighbors']` : :class:`dict`
+        neighbors parameters, and the `.obsp` keys the matrices were written to.
 
     Examples
     --------
@@ -187,87 +198,111 @@ def neighbors(
     :doc:`/how-to/knn-transformers`
 
     """
-    start = logg.info("computing neighbors")
-    adata = adata.copy() if copy else adata
-    if adata.is_view:  # we shouldn't need this here...
-        adata._init_as_actual(adata.copy())
-    neighbors = Neighbors(adata)
-    neighbors.compute_neighbors(
-        n_neighbors,
-        n_pcs=n_pcs,
-        use_rep=use_rep,
-        knn=knn,
-        method=method,
-        transformer=transformer,
-        metric=metric,
-        metric_kwds=metric_kwds,
-        random_state=random_state,
+    use = _resolve_obs(use, rep=True)
+    meta_random_state = (
+        dict(random_state=rng.arg) if isinstance(rng, _LegacyRng) else {}
+    )
+    dests = _out_dests(
+        out,
+        key_added,
+        dests=_neighbors_dests,
+        kinds=NEIGHBORS_KINDS,
+        uns=True,
     )
 
-    if key_added is None:
-        key_added = "neighbors"
-        conns_key = "connectivities"
-        dists_key = "distances"
+    if distances is None:
+        if metric is None:
+            metric = "euclidean"
+        start = logg.info("computing neighbors")
+        if adata.is_view:  # we shouldn't need this here...
+            adata._init_as_actual(adata.copy())
+        neighbors_ = Neighbors(adata)
+        with own_deprecations():  # `use_rep` already warned above
+            neighbors_.compute_neighbors(
+                n_neighbors,
+                n_pcs=n_pcs,
+                use=use,
+                use_rep=use_rep,
+                knn=knn,
+                method=method,
+                transformer=transformer,
+                metric=metric,
+                metric_kwds=metric_kwds,
+                rng=rng,
+            )
     else:
-        conns_key = key_added + "_connectivities"
-        dists_key = key_added + "_distances"
+        params = locals()
+        ignored = {
+            p.name
+            for p in signature(neighbors).parameters.values()
+            if p.name in {"use", "use_rep", "knn", "n_pcs", "metric_kwds"}
+            if params[p.name] != p.default
+        }
+        if meta_random_state.get("random_state") != _DEFAULT_SEED:
+            # `random_state` different from default (or any `rng`) was passed
+            ignored.add("rng/random_state")
+            meta_random_state.pop("random_state", None)
+        if ignored:
+            warn(
+                f"Parameter(s) ignored if `distances` is given: {ignored}",
+                UserWarning,
+            )
+        if callable(metric):
+            msg = "`metric` must be a string if `distances` is given."
+            raise TypeError(msg)
+        start = logg.info("computing connectivities")
+        # if a precomputed distance matrix is provided, skip the PCA and distance computation
+        if isinstance(distances, SpBase):
+            if TYPE_CHECKING:
+                from scipy.sparse._base import _spbase
 
-    adata.uns[key_added] = {}
+                assert isinstance(distances, _spbase)
+            distances = distances.tocsr(copy=True)
+            distances.setdiag(0)
+            distances.eliminate_zeros()
+        else:
+            distances = np.asarray(distances)
+            np.fill_diagonal(distances, 0)
 
-    neighbors_dict = adata.uns[key_added]
+        neighbors_ = Neighbors(adata)
+        neighbors_.n_neighbors = n_neighbors
+        neighbors_.knn = True
+        neighbors_._distances = distances
+        neighbors_._connectivities = neighbors_._compute_connectivites(method)
 
-    neighbors_dict["connectivities_key"] = conns_key
-    neighbors_dict["distances_key"] = dists_key
-
-    neighbors_dict["params"] = NeighborsParams(
-        n_neighbors=neighbors.n_neighbors,
+    vals = NeighborsResult(neighbors_.connectivities, neighbors_.distances)
+    if dests is True:
+        logg.info("    finished", time=start)
+        return vals
+    key, dests = dests
+    key, neighbors_dict = _get_metadata(
+        key,
+        dests,
+        n_neighbors=neighbors_.n_neighbors,
         method=method,
-        random_state=random_state,
         metric=metric,
+        **meta_random_state,
+        **({} if not metric_kwds else dict(metric_kwds=metric_kwds)),
+        **_use_to_uns(use, use_rep, rep=True),
+        **({} if n_pcs is None else dict(n_pcs=n_pcs)),
     )
-    if metric_kwds:
-        neighbors_dict["params"]["metric_kwds"] = metric_kwds
-    if use_rep is not None:
-        neighbors_dict["params"]["use_rep"] = use_rep
-    if n_pcs is not None:
-        neighbors_dict["params"]["n_pcs"] = n_pcs
 
-    adata.obsp[dists_key] = neighbors.distances
-    adata.obsp[conns_key] = neighbors.connectivities
+    if neighbors_.rp_forest is not None:
+        neighbors_dict["rp_forest"] = neighbors_.rp_forest
 
-    if neighbors.rp_forest is not None:
-        neighbors_dict["rp_forest"] = neighbors.rp_forest
+    adata.uns[key] = neighbors_dict
+    _write_dests(adata, vals, dests)
+
     logg.info(
         "    finished",
         time=start,
         deep=(
-            f"added to `.uns[{key_added!r}]`\n"
-            f"    `.obsp[{dists_key!r}]`, distances for each pair of neighbors\n"
-            f"    `.obsp[{conns_key!r}]`, weighted adjacency matrix"
+            f"added to `.uns[{key!r}]`\n"
+            f"    `.obsp[{neighbors_dict.get('distances_key')!r}]`, distances for each pair of neighbors\n"
+            f"    `.obsp[{neighbors_dict.get('connectivities_key')!r}]`, weighted adjacency matrix"
         ),
     )
-    return adata if copy else None
-
-
-class FlatTree(NamedTuple):  # noqa: D101
-    hyperplanes: None
-    offsets: None
-    children: None
-    indices: None
-
-
-def _backwards_compat_get_full_X_diffmap(adata: AnnData) -> np.ndarray:
-    if "X_diffmap0" in adata.obs:
-        return np.c_[adata.obs["X_diffmap0"].values[:, None], adata.obsm["X_diffmap"]]
-    else:
-        return adata.obsm["X_diffmap"]
-
-
-def _backwards_compat_get_full_eval(adata: AnnData):
-    if "X_diffmap0" in adata.obs:
-        return np.r_[1, adata.uns["diffmap_evals"]]
-    else:
-        return adata.uns["diffmap_evals"]
+    return None
 
 
 def _make_forest_dict(forest):
@@ -298,20 +333,16 @@ def _make_forest_dict(forest):
 class OnFlySymMatrix:
     """Emulate a matrix where elements are calculated on the fly."""
 
-    def __init__(  # noqa: D107
+    def __init__(
         self,
         get_row: Callable[[Any], np.ndarray],
         shape: tuple[int, int],
         *,
-        DC_start: int = 0,
-        DC_end: int = -1,
         rows: MutableMapping[Any, np.ndarray] | None = None,
         restrict_array: np.ndarray | None = None,
     ):
         self.get_row = get_row
         self.shape = shape
-        self.DC_start = DC_start
-        self.DC_end = DC_end
         self.rows = {} if rows is None else rows
         self.restrict_array = restrict_array  # restrict the array to a subset
 
@@ -343,13 +374,18 @@ class OnFlySymMatrix:
         """Generate a view restricted to a subset of indices."""
         new_shape = index_array.shape[0], index_array.shape[0]
         return OnFlySymMatrix(
-            self.get_row,
-            new_shape,
-            DC_start=self.DC_start,
-            DC_end=self.DC_end,
-            rows=self.rows,
-            restrict_array=index_array,
+            self.get_row, new_shape, rows=self.rows, restrict_array=index_array
         )
+
+
+def _diffmap_keys(
+    adata: AnnData, diffmap: MultiAcc | str | None
+) -> _EmbeddingKeys | None:
+    """Where `tl.diffmap` wrote, given the `out` it was called with (`None` for the default)."""
+    if diffmap is None:
+        return _existing_preset_keys(adata, "diffmap")
+    key = _dest_key(_dest(_resolve_obs(diffmap)))
+    return _EmbeddingKeys(key, key)
 
 
 class Neighbors:
@@ -364,86 +400,106 @@ class Neighbors:
         Annotated data object.
     n_dcs
         Number of diffusion components to use.
+    use
+        The neighborhood graph (connectivities) to use, e.g. `A.obsp['k']`,
+        by default the one :func:`~scanpy.pp.neighbors` wrote by default.
+        Distances and parameters are found where :func:`~scanpy.pp.neighbors` put them
+        alongside it, if they exist.
+    diffmap
+        Where :func:`~scanpy.tl.diffmap` wrote its results, i.e. the `out` passed to it:
+        `None` for the default place, or an accessor like `A.obsm['k']`.
     neighbors_key
-        Where to look in `.uns` and `.obsp` for neighbors data
+        Where to look in `.uns` and `.obsp` for neighbors data.
 
     """
 
-    @old_positionals("n_dcs", "neighbors_key")
-    def __init__(  # noqa: D107
+    @deprecated_arg("neighbors_key", DEPR_NEIGHBORS_KEY)
+    def __init__(
         self,
         adata: AnnData,
         *,
         n_dcs: int | None = None,
+        use: GraphAcc | str | None = None,
+        diffmap: MultiAcc | str | None = None,
+        # deprecated
         neighbors_key: str | None = None,
-    ):
+    ) -> None:
         self._adata = adata
         self._init_iroot()
-        # use the graph in adata
-        info_str = ""
         self.knn: bool | None = None
-        self._distances: np.ndarray | csr_matrix | None = None
-        self._connectivities: np.ndarray | csr_matrix | None = None
-        self._transitions_sym: np.ndarray | csr_matrix | None = None
+        self._distances: np.ndarray | CSRBase | None = None
+        self._connectivities: np.ndarray | CSRBase | None = None
+        self._transitions_sym: np.ndarray | CSRBase | None = None
         self._number_connected_components: int | None = None
         self._rp_forest: RPForestDict | None = None
-        if neighbors_key is None:
-            neighbors_key = "neighbors"
-        if neighbors_key in adata.uns:
-            neighbors = NeighborsView(adata, neighbors_key)
-            if "distances" in neighbors:
-                self.knn = issparse(neighbors["distances"])
-                self._distances = neighbors["distances"]
-            if "connectivities" in neighbors:
-                self.knn = issparse(neighbors["connectivities"])
-                self._connectivities = neighbors["connectivities"]
-            if "rp_forest" in neighbors:
-                self._rp_forest = neighbors["rp_forest"]
-            if "params" in neighbors:
-                self.n_neighbors = neighbors["params"]["n_neighbors"]
-            else:
+        # use the graph and diffusion map in adata
+        self._init_graph(_neighbors_view(adata, use, neighbors_key))
+        self._init_eigen(adata, diffmap, n_dcs=n_dcs)
 
-                def count_nonzero(a: np.ndarray | csr_matrix) -> int:
-                    return a.count_nonzero() if issparse(a) else np.count_nonzero(a)
-
-                # estimating n_neighbors
-                if self._connectivities is None:
-                    self.n_neighbors = int(
-                        count_nonzero(self._distances) / self._distances.shape[0]
-                    )
-                else:
-                    self.n_neighbors = int(
-                        count_nonzero(self._connectivities)
-                        / self._connectivities.shape[0]
-                        / 2
-                    )
-            info_str += "`.distances` `.connectivities` "
-            self._number_connected_components = 1
-            if issparse(self._connectivities):
-                from scipy.sparse.csgraph import connected_components
-
-                self._connected_components = connected_components(self._connectivities)
-                self._number_connected_components = self._connected_components[0]
-        if "X_diffmap" in adata.obsm_keys():
-            self._eigen_values = _backwards_compat_get_full_eval(adata)
-            self._eigen_basis = _backwards_compat_get_full_X_diffmap(adata)
-            if n_dcs is not None:
-                if n_dcs > len(self._eigen_values):
-                    msg = (
-                        f"Cannot instantiate using `n_dcs`={n_dcs}. "
-                        "Compute diffmap/spectrum with more components first."
-                    )
-                    raise ValueError(msg)
-                self._eigen_values = self._eigen_values[:n_dcs]
-                self._eigen_basis = self._eigen_basis[:, :n_dcs]
-            self.n_dcs = len(self._eigen_values)
-            info_str += "`.eigen_values` `.eigen_basis` `.distances_dpt`"
+    def _init_graph(self, neighbors: NeighborsView | None) -> None:
+        """Initialize the neighborhood graph."""
+        if neighbors is None:
+            return
+        if "distances" in neighbors:
+            self.knn = isinstance(neighbors["distances"], CSBase)
+            self._distances = neighbors["distances"]
+        if "connectivities" in neighbors:
+            self.knn = isinstance(neighbors["connectivities"], CSBase)
+            self._connectivities = neighbors["connectivities"]
+        if "rp_forest" in neighbors:
+            self._rp_forest = neighbors["rp_forest"]
+        if "params" in neighbors:
+            self.n_neighbors = neighbors["params"]["n_neighbors"]
         else:
+
+            def count_nonzero(a: np.ndarray | CSRBase) -> int:
+                return (
+                    a.count_nonzero() if isinstance(a, CSRBase) else np.count_nonzero(a)
+                )
+
+            # estimating n_neighbors
+            if self._connectivities is None:
+                self.n_neighbors = int(
+                    count_nonzero(self._distances) / self._distances.shape[0]
+                )
+            else:
+                self.n_neighbors = int(
+                    count_nonzero(self._connectivities)
+                    / self._connectivities.shape[0]
+                    / 2
+                )
+        self._number_connected_components = 1
+        if isinstance(self._connectivities, CSBase):
+            from scipy.sparse.csgraph import connected_components
+
+            self._connected_components = connected_components(self._connectivities)
+            self._number_connected_components = self._connected_components[0]
+        logg.debug("    initialized `.distances` `.connectivities`")
+
+    def _init_eigen(
+        self, adata: AnnData, diffmap: MultiAcc | str | None, *, n_dcs: int | None
+    ) -> None:
+        """Initialize the diffusion map eigen decomposition."""
+        if not (keys := _diffmap_keys(adata, diffmap)):
             self._eigen_values = None
             self._eigen_basis = None
             self.n_dcs = None
-        if info_str != "":
-            logg.debug(f"    initialized {info_str}")
+            return
+        # `tl.diffmap` stores the eigenvalues directly in V1 and as `evals` otherwise
+        evals = adata.uns[keys.uns]
+        self._eigen_values = evals["evals"] if isinstance(evals, Mapping) else evals
+        self._eigen_basis = adata.obsm[keys.obsm]
+        if n_dcs is not None:
+            if n_dcs > len(self._eigen_values):
+                msg = (
+                    f"Cannot instantiate using `n_dcs`={n_dcs}. "
+                    "Compute diffmap/spectrum with more components first."
+                )
+                raise ValueError(msg)
+            self._eigen_values = self._eigen_values[:n_dcs]
+            self._eigen_basis = self._eigen_basis[:, :n_dcs]
+        self.n_dcs = len(self._eigen_values)
+        logg.debug("    initialized `.eigen_values` `.eigen_basis` `.distances_dpt`")
 
     @property
     def rp_forest(self) -> RPForestDict | None:
@@ -451,17 +507,17 @@ class Neighbors:
         return self._rp_forest
 
     @property
-    def distances(self) -> np.ndarray | csr_matrix | None:
+    def distances(self) -> np.ndarray | CSRBase | None:
         """Distances between data points (sparse matrix)."""
         return self._distances
 
     @property
-    def connectivities(self) -> np.ndarray | csr_matrix | None:
+    def connectivities(self) -> np.ndarray | CSRBase | None:
         """Connectivities between data points (sparse matrix)."""
         return self._connectivities
 
     @property
-    def transitions(self) -> np.ndarray | csr_matrix:
+    def transitions(self) -> np.ndarray | CSRBase:
         """Transition matrix (sparse matrix).
 
         Is conjugate to the symmetrized transition matrix via::
@@ -476,11 +532,15 @@ class Neighbors:
         This has not been tested, in contrast to `transitions_sym`.
 
         """
-        Zinv = self.Z.power(-1) if issparse(self.Z) else np.diag(1.0 / np.diag(self.Z))
-        return self.Z @ self.transitions_sym @ Zinv
+        z_inv = (
+            self.Z.power(-1)
+            if isinstance(self.Z, SpBase)  # can be DIA matrix
+            else np.diag(1.0 / np.diag(self.Z))
+        )
+        return self.Z @ self.transitions_sym @ z_inv
 
     @property
-    def transitions_sym(self) -> np.ndarray | csr_matrix | None:
+    def transitions_sym(self) -> np.ndarray | CSRBase | None:
         """Symmetrized transition matrix (sparse matrix).
 
         Is conjugate to the transition matrix via::
@@ -514,21 +574,24 @@ class Neighbors:
 
     def to_igraph(self) -> Graph:
         """Generate igraph from connectiviies."""
-        return _utils.get_igraph_from_adjacency(self.connectivities)
+        return _utils.get_igraph_from_adjacency(self.connectivities, directed=False)
 
     @_doc_params(n_pcs=doc_n_pcs, use_rep=doc_use_rep)
+    @_accepts_legacy_random_state(0)
+    @deprecated_arg("use_rep", Deprecation("1.13.0", "Use `use` instead."))
     def compute_neighbors(
         self,
         n_neighbors: int = 30,
         n_pcs: int | None = None,
         *,
+        use: RepAcc | str | None = None,
         use_rep: str | None = None,
         knn: bool = True,
         method: _Method | None = "umap",
         transformer: KnnTransformerLike | _KnownTransformer | None = None,
         metric: _Metric | _MetricFn = "euclidean",
-        metric_kwds: Mapping[str, Any] = MappingProxyType({}),
-        random_state: _LegacyRandom = 0,
+        metric_kwds: Mapping[str, Any] = frozendict({}),
+        rng: SeedLike | RNGLike | None = None,
     ) -> None:
         """Compute distances and connectivities of neighbors.
 
@@ -550,7 +613,7 @@ class Neighbors:
         if `method` is not `None`, `.connectivities`.
 
         """
-        from ..tools._utils import _choose_representation
+        from ..tools._utils import _choose_representation_compat
 
         start_neighbors = logg.debug("computing neighbors")
         if transformer is not None and not isinstance(transformer, str):
@@ -564,7 +627,7 @@ class Neighbors:
             n_neighbors=n_neighbors,
             metric=metric,
             metric_params=metric_kwds,  # most use _params, not _kwds
-            random_state=random_state,
+            **({} if rng is None else dict(rng=np.random.default_rng(rng))),
         )
         method, transformer, shortcut = self._handle_transformer(
             method, transformer, knn=knn, kwds=transformer_kwds_default
@@ -576,8 +639,14 @@ class Neighbors:
         self._rp_forest = None
         self.n_neighbors = n_neighbors
         self.knn = knn
-        X = _choose_representation(self._adata, use_rep=use_rep, n_pcs=n_pcs)
-        self._distances = transformer.fit_transform(X)
+
+        x = _choose_representation_compat(
+            self._adata, use=use, use_rep=use_rep, n_pcs=n_pcs
+        )
+        if isinstance(x, HasArrayNamespace):
+            # sklearn transformers require numpy, so need to convert at boundary
+            x = np.asarray(x)
+        self._distances = transformer.fit_transform(x)
         knn_indices, knn_distances = _get_indices_distances_from_sparse_matrix(
             self._distances, n_neighbors
         )
@@ -600,28 +669,56 @@ class Neighbors:
                     self._rp_forest = _make_forest_dict(index)
         start_connect = logg.debug("computed neighbors", time=start_neighbors)
 
-        if method == "umap":
-            self._connectivities = _connectivity.umap(
-                knn_indices,
-                knn_distances,
-                n_obs=self._adata.shape[0],
-                n_neighbors=self.n_neighbors,
-            )
-        elif method == "gauss":
-            self._connectivities = _connectivity.gauss(
-                self._distances, self.n_neighbors, knn=self.knn
-            )
-        elif method is not None:
-            msg = f"{method!r} should have been coerced in _handle_transform_args"
-            raise AssertionError(msg)
+        self._connectivities = (
+            None
+            if method is None
+            else self._compute_connectivites(method, (knn_indices, knn_distances))
+        )
         self._number_connected_components = 1
-        if issparse(self._connectivities):
+        if isinstance(self._connectivities, CSBase):
             from scipy.sparse.csgraph import connected_components
 
             self._connected_components = connected_components(self._connectivities)
             self._number_connected_components = self._connected_components[0]
         if method is not None:
             logg.debug("computed connectivities", time=start_connect)
+
+    def _compute_connectivites(
+        self,
+        method: _Method,
+        knn_ind_dist: (
+            tuple[NDArray[np.int32 | np.int64], NDArray[np.float32 | np.float64]] | None
+        ) = None,
+    ) -> CSRBase | NDArray[np.float32 | np.float64] | None:
+        def get_knn():
+            if knn_ind_dist is not None:
+                return knn_ind_dist
+            if isinstance(self._distances, CSBase):
+                return _get_indices_distances_from_sparse_matrix(
+                    self._distances.tocsr(), self.n_neighbors
+                )
+            assert self._distances is not None
+            return _get_indices_distances_from_dense_matrix(
+                self._distances, self.n_neighbors
+            )
+
+        if method == "umap":
+            knn_indices, knn_distances = get_knn()
+            return umap(
+                knn_indices,
+                knn_distances,
+                n_obs=self._adata.n_obs,
+                n_neighbors=self.n_neighbors,
+            )
+        if method == "gauss":
+            return _connectivity.gauss(self._distances, self.n_neighbors, knn=self.knn)
+        if method == "jaccard":
+            knn_indices, _ = get_knn()
+            return _connectivity.jaccard(
+                knn_indices, n_obs=self._adata.n_obs, n_neighbors=self.n_neighbors
+            )
+        msg = f"Method {method} not implemented."
+        raise NotImplementedError(msg)
 
     def _handle_transformer(
         self,
@@ -633,16 +730,11 @@ class Neighbors:
     ) -> tuple[_Method | None, KnnTransformerLike, bool]:
         """Return effective `method` and transformer.
 
-        `method` will be coerced to `'gauss'` or `'umap'`.
+        `method` will be coerced to `'gauss'`, `'umap'`, or `'jaccard'`.
         `transformer` is coerced from a str or instance to an instance class.
 
-        If `transformer` is `None` and there are few data points,
-        `transformer` will be set to a brute force
-        :class:`~sklearn.neighbors.KNeighborsTransformer`.
-
-        If `transformer` is `None` and there are many data points,
-        `transformer` will be set like `umap` does (i.e. to a
-        ~`pynndescent.PyNNDescentTransformer` with custom `n_trees` and `n_iter`).
+        If `transformer` is `None`, it is chosen based on the number of data points,
+        see :func:`~scanpy.neighbors._common._make_transformer`.
         """
         # legacy logic
         use_dense_distances = (
@@ -652,21 +744,13 @@ class Neighbors:
             transformer is None and (use_dense_distances or self._adata.n_obs < 4096)
         )
 
-        # Coerce `method` to 'gauss' or 'umap'
-        if method == "rapids":
-            if transformer is not None:
-                msg = "Can’t specify both `method = 'rapids'` and `transformer`."
-                raise ValueError(msg)
-            method = "umap"
-            transformer = "rapids"
-        elif (
-            method not in (methods := get_literal_vals(_Method)) and method is not None
-        ):
+        # Coerce `method` to 'gauss', 'umap', or 'jaccard'
+        if method not in (methods := get_literal_vals(_Method)) and method is not None:
             msg = f"`method` needs to be one of {methods}."
             raise ValueError(msg)
 
         # Validate `knn`
-        conn_method = method if method in {"gauss", None} else "umap"
+        conn_method = method if method in {"gauss", "jaccard", None} else "umap"
         if not knn and not (conn_method == "gauss" and transformer is None):
             # “knn=False” seems to be only intended for method “gauss”
             msg = f"`method = {method!r} only with `knn = True`."
@@ -674,53 +758,19 @@ class Neighbors:
 
         # Coerce `transformer` to an instance
         if shortcut:
-            from sklearn.neighbors import KNeighborsTransformer
-
-            assert transformer in {None, "sklearn"}
             n_neighbors = self._adata.n_obs - 1
             if knn:  # only obey n_neighbors arg if knn set
                 n_neighbors = min(n_neighbors, kwds["n_neighbors"])
-            transformer = KNeighborsTransformer(
-                algorithm="brute",
-                n_jobs=settings.n_jobs,
-                n_neighbors=n_neighbors,
-                metric=kwds["metric"],
-                metric_params=dict(kwds["metric_params"]),  # needs dict
-                # no random_state
-            )
-        elif transformer is None or transformer == "pynndescent":
-            from pynndescent import PyNNDescentTransformer
-
-            kwds = kwds.copy()
-            kwds["metric_kwds"] = kwds.pop("metric_params")
-            if transformer is None:
-                # Use defaults from UMAP’s `nearest_neighbors` function
-                kwds.update(
-                    n_jobs=settings.n_jobs,
-                    n_trees=min(64, 5 + int(round((self._adata.n_obs) ** 0.5 / 20.0))),
-                    n_iters=max(5, int(round(np.log2(self._adata.n_obs)))),
-                )
-            transformer = PyNNDescentTransformer(**kwds)
-        elif transformer == "rapids":
-            msg = (
-                "`transformer='rapids'` is deprecated. "
-                "Use `rapids_singlecell.tl.neighbors` instead."
-            )
-            warn(msg, FutureWarning)
-            from scanpy.neighbors._backends.rapids import RapidsKNNTransformer
-
-            transformer = RapidsKNNTransformer(**kwds)
-        elif isinstance(transformer, str):
-            msg = (
-                f"Unknown transformer: {transformer}. "
-                f"Try passing a class or one of {get_literal_vals(_KnownTransformer)}"
-            )
-            raise ValueError(msg)
-        # else `transformer` is probably an instance
+            kwds = {**kwds, "n_neighbors": n_neighbors}
+        transformer = _make_transformer(
+            transformer,
+            shortcut=shortcut,
+            n_index=self._adata.n_obs,
+            **kwds,
+        )
         return conn_method, transformer, shortcut
 
-    @old_positionals("density_normalize")
-    def compute_transitions(self, *, density_normalize: bool = True):
+    def compute_transitions(self, *, density_normalize: bool = True) -> None:
         """Compute transition matrix.
 
         Parameters
@@ -735,37 +785,41 @@ class Neighbors:
 
         """
         start = logg.info("computing transitions")
-        W = self._connectivities
+        conn = self._connectivities
         # density normalization as of Coifman et al. (2005)
         # ensures that kernel matrix is independent of sampling density
         if density_normalize:
-            # q[i] is an estimate for the sampling density at point i
+            # dens[i] is an estimate for the sampling density at point i
             # it's also the degree of the underlying graph
-            q = np.asarray(W.sum(axis=0))
-            if not issparse(W):
-                Q = np.diag(1.0 / q)
+            dens = np.asarray(conn.sum(axis=0))
+            if not isinstance(conn, CSBase):
+                dens = np.diag(1.0 / dens)
             else:
-                Q = scipy.sparse.spdiags(1.0 / q, 0, W.shape[0], W.shape[0])
-            K = Q @ W @ Q
+                dens = sparse.spdiags(1.0 / dens, 0, conn.shape[0], conn.shape[0])
+            conn_norm = dens @ conn @ dens
         else:
-            K = W
+            conn_norm = conn
 
-        # z[i] is the square root of the row sum of K
-        z = np.sqrt(np.asarray(K.sum(axis=0)))
-        if not issparse(K):
+        # z[i] is the square root of the row sum of conn_norm
+        z = np.sqrt(np.asarray(conn_norm.sum(axis=0)))
+        if not isinstance(conn_norm, CSBase):
             self.Z = np.diag(1.0 / z)
         else:
-            self.Z = scipy.sparse.spdiags(1.0 / z, 0, K.shape[0], K.shape[0])
-        self._transitions_sym = self.Z @ K @ self.Z
+            self.Z = sparse.spdiags(1.0 / z, 0, conn_norm.shape[0], conn_norm.shape[0])
+        self._transitions_sym = self.Z @ conn_norm @ self.Z
         logg.info("    finished", time=start)
 
+    @_doc_params(rng=doc_rng)
+    @_accepts_legacy_random_state(0)
     def compute_eigen(
         self,
+        *,
         n_comps: int = 15,
-        sym: bool | None = None,
         sort: Literal["decrease", "increase"] = "decrease",
-        random_state: _LegacyRandom = 0,
-    ):
+        rng: np.random.Generator,
+        # unused
+        sym: None = None,
+    ) -> None:
         """Compute eigen decomposition of transition matrix.
 
         Parameters
@@ -773,12 +827,7 @@ class Neighbors:
         n_comps
             Number of eigenvalues/vectors to be computed, set `n_comps = 0` if
             you need all eigenvectors.
-        sym
-            Instead of computing the eigendecomposition of the assymetric
-            transition matrix, computed the eigendecomposition of the symmetric
-            Ktilde matrix.
-        random_state
-            A numpy random seed
+        {rng}
 
         Returns
         -------
@@ -794,6 +843,7 @@ class Neighbors:
             plotting.
 
         """
+        rng = np.random.default_rng(rng)
         np.set_printoptions(precision=10)
         if self._transitions_sym is None:
             msg = "Run `.compute_transitions` first."
@@ -811,10 +861,10 @@ class Neighbors:
             matrix = matrix.astype(np.float64)
 
             # Setting the random initial vector
-            random_state = check_random_state(random_state)
-            v0 = random_state.standard_normal(matrix.shape[0])
-            evals, evecs = scipy.sparse.linalg.eigsh(
-                matrix, k=n_comps, which=which, ncv=ncv, v0=v0
+            v0 = rng.standard_normal(matrix.shape[0])
+            kw: Any = dict(rng=rng) if SCIPY_1_17 else {}
+            evals, evecs = sparse.linalg.eigsh(
+                matrix, k=n_comps, which=which, ncv=ncv, v0=v0, **kw
             )
             evals, evecs = evals.astype(np.float32), evecs.astype(np.float32)
         if sort == "decrease":
@@ -862,7 +912,7 @@ class Neighbors:
             )
             ** 2
             # account for float32 precision
-            for j in range(0, self.eigen_values.size)
+            for j in range(self.eigen_values.size)
             if self.eigen_values[j] < 0.9994
         )
         # thanks to Marius Lange for pointing Alex to this:
@@ -872,7 +922,7 @@ class Neighbors:
         # PAGA paper) don't have it, which makes sense
         row += sum(
             (self.eigen_basis[i, k] - self.eigen_basis[:, k]) ** 2
-            for k in range(0, self.eigen_values.size)
+            for k in range(self.eigen_values.size)
             if self.eigen_values[k] >= 0.9994
         )
         if mask is not None:

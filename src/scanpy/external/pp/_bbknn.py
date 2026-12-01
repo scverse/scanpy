@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..._compat import old_positionals
+from scverse_misc import Deprecation, deprecated
+
 from ..._utils._doctests import doctest_needs
 
 if TYPE_CHECKING:
@@ -12,9 +13,9 @@ if TYPE_CHECKING:
     from sklearn.metrics import DistanceMetric
 
 
-@old_positionals("batch_key", "use_rep", "approx", "use_annoy", "metric", "copy")
+@deprecated(Deprecation("1.13.0", "Use :func:`scanpy.pp.bbknn` instead."))
 @doctest_needs("bbknn")
-def bbknn(
+def bbknn(  # noqa: PLR0913
     adata: AnnData,
     *,
     batch_key: str = "batch",
@@ -47,6 +48,7 @@ def bbknn(
 
         This is just a wrapper of :func:`bbknn.bbknn`: up to date docstring,
         more information and bug reports there.
+        :func:`scanpy.pp.bbknn` implements the same algorithm without the extra dependency.
 
     Params
     ------
@@ -132,9 +134,9 @@ def bbknn(
     """
     try:
         from bbknn import bbknn
-    except ImportError:
-        msg = "Please install bbknn: `pip install bbknn`."
-        raise ImportError(msg)
+    except ImportError as e:
+        e.add_note("Please install `bbknn` and try again.")
+        raise
     return bbknn(
         adata=adata,
         batch_key=batch_key,

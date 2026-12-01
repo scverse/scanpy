@@ -1,97 +1,238 @@
 from __future__ import annotations
 
-import warnings
 from functools import singledispatch
 from operator import truediv
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple, TypedDict
 
 import numba
 import numpy as np
 from anndata import AnnData
-from scipy.sparse import csc_matrix, csr_matrix, issparse
+from array_api_compat import array_namespace
+from fast_array_utils.numba import njit
+from fast_array_utils.stats import mean_var
+from fast_array_utils.types import HasArrayNamespace
+from numpy.typing import NDArray  # runtime: `ScaleResult`’s default
+from scverse_misc import Deprecation, deprecated_arg
 
 from .. import logging as logg
-from .._compat import DaskArray, njit, old_positionals
+from .._compat import CSBase, CSCBase, CSRBase, DaskArray, warn
+from .._docs import doc_mask, doc_out_multi, doc_use
+from .._settings import Default, settings
 from .._utils import (
-    _check_array_function_arguments,
+    _doc_params,
     axis_mul_or_truediv,
+    check_array_function_arguments,
+    dematrix,
+    expose_dispatch,
     raise_not_implemented_error_if_backed_type,
-    renamed_arg,
     view_to_actual,
 )
-from ..get import _check_mask, _get_obs_rep, _set_obs_rep
-from ._utils import _get_mean_var
-
-# install dask if available
-try:
-    import dask.array as da
-except ImportError:
-    da = None
+from ..get._out import _out_dests, _use_dest, _write_dests, deprecated_copy
+from ..get._types import AdRef
+from ..get._use import _check_mask, _get_arr, _mask_arg, _resolve_obs
 
 if TYPE_CHECKING:
-    from numpy.typing import NDArray
+    from typing import TypeAlias
 
-    from .._utils import _CSMatrix
+    from numpy.typing import ArrayLike
+
+    from ..get._out import OutKind
+    from ..get._types import Mask, RepAcc, VecRef
+
+# not `type`: Sphinx would render the private name in signatures
+_Array: TypeAlias = CSBase | np.ndarray | DaskArray  # noqa: UP040
+type _Stat = NDArray[np.float64] | DaskArray
 
 
-@njit
-def _scale_sparse_numba(indptr, indices, data, *, std, mask_obs, clip):
-    for i in numba.prange(len(indptr) - 1):
-        if mask_obs[i]:
-            for j in range(indptr[i], indptr[i + 1]):
-                if clip:
-                    data[j] = min(clip, data[j] / std[indices[j]])
-                else:
-                    data[j] /= std[indices[j]]
+class ScaleResult[
+    M = np.ndarray | CSBase | DaskArray,
+    V = NDArray[np.float64] | DaskArray,
+](NamedTuple):
+    """Outputs of :func:`~scanpy.pp.scale`."""
+
+    scaled: M
+    """The scaled matrix."""
+    mean: V
+    """Means per variable before scaling."""
+    std: V
+    """Standard deviations per variable before scaling."""
+
+
+class ScaleOut(TypedDict, total=False):
+    """Where a mapping `out` of :func:`~scanpy.pp.scale` writes each output, see :class:`~scanpy.pp.ScaleResult`."""
+
+    scaled: RepAcc | str
+    mean: VecRef
+    std: VecRef
+
+
+SCALE_KINDS: ScaleResult[set[OutKind], set[OutKind]] = ScaleResult(
+    {"layer", "obsm"}, {"var"}, {"var"}
+)
+"""Where `out` can write the outputs of `pp.scale`."""
+
+doc_out_scale = doc_out_multi(
+    dict(
+        scaled=("The scaled matrix. By default written to the place `use` reads from."),
+        mean=(
+            "Means per variable before scaling. By default written to `A.var['mean']` "
+            "(`A.var['mean of {mask}']` or `A.var['mean with mask']` if `mask` is given)."
+        ),
+        std=(
+            "Standard deviations per variable before scaling. By default written to `A.var['std']` "
+            "(`A.var['std of {mask}']` or `A.var['std with mask']` if `mask` is given)."
+        ),
+    ),
+    example="{'scaled': A.layers['scaled']}",
+    returns=":class:`~scanpy.pp.ScaleResult`",
+)
+
+
+@singledispatch
+def clip[A: _Array](
+    x: ArrayLike | A, *, max_value: float, zero_center: bool = True
+) -> A:
+    raise NotImplementedError
+
+
+@clip.register(np.ndarray)
+def _(x: np.ndarray, *, max_value: float, zero_center: bool = True) -> np.ndarray:
+    return clip_array(x, max_value=max_value, zero_center=zero_center)
+
+
+@clip.register(CSBase)
+def _(x: CSBase, *, max_value: float, zero_center: bool = True) -> CSBase:
+    x.data = clip(x.data, max_value=max_value, zero_center=zero_center)
+    return x
+
+
+@clip.register(DaskArray)
+def _(x: DaskArray, *, max_value: float, zero_center: bool = True) -> DaskArray:
+    return x.map_blocks(
+        clip, max_value=max_value, zero_center=zero_center, dtype=x.dtype, meta=x._meta
+    )
+
+
+@clip.register(HasArrayNamespace)
+def _(x, *, max_value: float, zero_center: bool = True):
+    xp = array_namespace(x)
+    return xp.clip(x, min=-max_value if zero_center else None, max=max_value)
 
 
 @njit
 def clip_array(
-    X: NDArray[np.floating], *, max_value: float, zero_center: bool
+    x: NDArray[np.floating], /, *, max_value: float, zero_center: bool
 ) -> NDArray[np.floating]:
     a_min, a_max = -max_value, max_value
-    if X.ndim > 1:
-        for r, c in numba.pndindex(X.shape):
-            if X[r, c] > a_max:
-                X[r, c] = a_max
-            elif X[r, c] < a_min and zero_center:
-                X[r, c] = a_min
+    if x.ndim > 1:
+        for r, c in numba.pndindex(x.shape):
+            if x[r, c] > a_max:
+                x[r, c] = a_max
+            elif x[r, c] < a_min and zero_center:
+                x[r, c] = a_min
     else:
-        for i in numba.prange(X.size):
-            if X[i] > a_max:
-                X[i] = a_max
-            elif X[i] < a_min and zero_center:
-                X[i] = a_min
-    return X
-
-
-def clip_set(x: _CSMatrix, *, max_value: float, zero_center: bool = True) -> _CSMatrix:
-    x = x.copy()
-    x[x > max_value] = max_value
-    if zero_center:
-        x[x < -max_value] = -max_value
+        for i in numba.prange(x.size):
+            if x[i] > a_max:
+                x[i] = a_max
+            elif x[i] < a_min and zero_center:
+                x[i] = a_min
     return x
 
 
-@renamed_arg("X", "data", pos_0=True)
-@old_positionals("zero_center", "max_value", "copy", "layer", "obsm")
+def _cast_to_float[A: _Array](x: A) -> A:
+    """Cast integer input to float, as scaling leads to float results."""
+    msg = (
+        "... as scaling leads to float results, integer "
+        "input is cast to float, returning copy."
+    )
+    if isinstance(x, np.ndarray | CSBase | DaskArray):
+        if not np.issubdtype(x.dtype, np.integer):
+            return x
+        logg.info(msg)
+        return x.astype(np.float64)
+    xp = array_namespace(x)
+    if not xp.isdtype(x.dtype, "integral"):
+        return x
+    logg.info(msg)
+    return xp.astype(x, xp.float64)
+
+
+def _center_and_std[A: _Array](x: A, *, zero_center: bool) -> tuple[A, _Stat, _Stat]:
+    """Subtract the mean (if `zero_center`) and return the standard deviation."""
+    mean, var = mean_var(x, axis=0, correction=1)
+
+    if isinstance(x, np.ndarray | CSBase | DaskArray):
+        std = np.sqrt(var)
+        std[std == 0] = 1
+        if zero_center:
+            if isinstance(x, CSBase) or (
+                isinstance(x, DaskArray) and isinstance(x._meta, CSBase)
+            ):
+                msg = "zero-centering a sparse array/matrix densifies it."
+                warn(msg, UserWarning)
+            x -= mean
+            x = dematrix(x)
+    else:
+        xp = array_namespace(x)
+        std = xp.sqrt(var)
+        std = xp.where(std == 0, xp.ones_like(std), std)
+        if zero_center:
+            x = x - mean
+
+    return x, mean, std
+
+
 @singledispatch
-def scale(
-    data: AnnData | _CSMatrix | np.ndarray | DaskArray,
+def _scale(data, **kwargs):
+    """Dispatch on array kind. `AnnData` goes to `scale_anndata`, see `scale`."""
+    return scale_array(data, **kwargs)
+
+
+@_doc_params(
+    mask=doc_mask(
+        "Restrict both the derivation of scaling parameters and the scaling itself\n"
+        "    to a certain set of observations.",
+        dim="obs",
+        extra="This will transform data from csc to csr format if `issparse(data)`.",
+    ),
+    use=doc_use("Which matrix to scale."),
+    out=doc_out_scale,
+)
+@expose_dispatch(_scale)
+@deprecated_arg("mask_obs", Deprecation("1.13.0", "Use `mask` instead."))
+@deprecated_arg("layer", Deprecation("1.13.0", "Use `use`/`out` instead."))
+@deprecated_arg("obsm", Deprecation("1.13.0", "Use `use`/`out` instead."))
+@deprecated_copy
+def scale[A: _Array](
+    data: AnnData | A,
     *,
-    zero_center: bool = True,
+    zero_center: bool | Default = Default(preset=("scale", "zero_center")),
     max_value: float | None = None,
+    use: RepAcc | str | None = None,
+    out: RepAcc | str | ScaleOut | bool = False,
+    mask: Mask | None = None,
+    # deprecated
     copy: bool = False,
     layer: str | None = None,
     obsm: str | None = None,
-    mask_obs: NDArray[np.bool_] | str | None = None,
-) -> AnnData | _CSMatrix | np.ndarray | DaskArray | None:
+    mask_obs: Mask | None = None,
+) -> AnnData | A | ScaleResult | None:
     """Scale data to unit variance and zero mean.
+
+    .. note::
+        Variance and standard deviation are computed with Bessel's correction,
+        i.e. dividing by ``n_obs - 1`` (``ddof=1``), matching :func:`numpy.std`
+        with ``ddof=1`` rather than the numpy default of ``ddof=0`` (population
+        variance). The difference is negligible for large `n_obs` but can matter for
+        small datasets, where it also slightly shifts where `max_value`
+        clipping takes effect.
 
     .. note::
         Variables (genes) that do not display any variation (are constant across
         all observations) are retained and (for zero_center==True) set to 0
         during this operation. In the future, they might be set to NaNs.
+
+    .. array-support:: pp.scale
 
     Parameters
     ----------
@@ -101,229 +242,225 @@ def scale(
     zero_center
         If `False`, omit zero-centering variables, which allows to handle sparse
         input efficiently.
+        The default will be removed in scanpy 2.0.
     max_value
         Clip (truncate) to this value after scaling. If `None`, do not clip.
+    {use}
+    {out}
     copy
-        Whether this function should be performed inplace. If an AnnData object
-        is passed, this also determines if a copy is returned.
-    layer
-        If provided, which element of layers to scale.
-    obsm
-        If provided, which element of obsm to scale.
-    mask_obs
-        Restrict both the derivation of scaling parameters and the scaling itself
-        to a certain set of observations. The mask is specified as a boolean array
-        or a string referring to an array in :attr:`~anndata.AnnData.obs`.
-        This will transform data from csc to csr format if `issparse(data)`.
+        Whether to leave the input unmodified:
+        For :class:`~anndata.AnnData` input, return a scaled copy of it.
+    {mask}
 
     Returns
     -------
-    Returns `None` if `copy=False`, else returns an updated `AnnData` object. Sets the following fields:
+    For array input, returns the scaled matrix.
+    Otherwise, returns the outputs as a :class:`~scanpy.pp.ScaleResult` if `out=True`,
+    a copy of `adata` if `copy=True`, else `None`.
+    By default sets the following fields (see `out` for others):
 
-    `adata.X` | `adata.layers[layer]` : :class:`numpy.ndarray` | :class:`scipy.sparse._csr.csr_matrix` (dtype `float`)
-        Scaled count data matrix.
+    `adata.X` | `adata.layers[...]` : :class:`numpy.ndarray` | :class:`scipy.sparse.csr_matrix` (dtype `float`)
+        Scaled count data matrix, written where `use` reads from.
     `adata.var['mean']` : :class:`pandas.Series` (dtype `float`)
         Means per gene before scaling.
     `adata.var['std']` : :class:`pandas.Series` (dtype `float`)
         Standard deviations per gene before scaling.
-    `adata.var['var']` : :class:`pandas.Series` (dtype `float`)
-        Variances per gene before scaling.
 
     """
-    _check_array_function_arguments(layer=layer, obsm=obsm)
-    if layer is not None:
-        msg = f"`layer` argument inappropriate for value of type {type(data)}"
-        raise ValueError(msg)
-    if obsm is not None:
-        msg = f"`obsm` argument inappropriate for value of type {type(data)}"
-        raise ValueError(msg)
-    return scale_array(
-        data, zero_center=zero_center, max_value=max_value, copy=copy, mask_obs=mask_obs
+    # validated here, before dispatch, so array input gets these messages too
+    if not isinstance(data, AnnData):
+        check_array_function_arguments(layer=layer, obsm=obsm, use=use)
+        if out is not False:
+            msg = "Argument `out` is only valid if an AnnData object is passed."
+            raise TypeError(msg)
+        return _scale(
+            data,
+            zero_center=zero_center,
+            max_value=max_value,
+            copy=copy,
+            mask=mask,
+            mask_obs=mask_obs,
+        )
+    return scale_anndata(
+        data,
+        zero_center=zero_center,
+        max_value=max_value,
+        use=use,
+        out=out,
+        mask=mask,
+        layer=layer,
+        obsm=obsm,
+        mask_obs=mask_obs,
     )
 
 
-@scale.register(np.ndarray)
-@scale.register(DaskArray)
-def scale_array(
-    X: np.ndarray | DaskArray,
+@_scale.register(np.ndarray)
+@_scale.register(DaskArray)
+@_scale.register(CSBase)
+@_scale.register(HasArrayNamespace)
+def scale_array[A: _Array](
+    x: A,
     *,
-    zero_center: bool = True,
+    zero_center: bool | Default = Default(preset=("scale", "zero_center")),
     max_value: float | None = None,
     copy: bool = False,
     return_mean_std: bool = False,
-    mask_obs: NDArray[np.bool_] | None = None,
-) -> (
-    np.ndarray
-    | DaskArray
-    | tuple[
-        np.ndarray | DaskArray, NDArray[np.float64] | DaskArray, NDArray[np.float64]
-    ]
-):
+    mask: NDArray[np.bool] | None = None,
+    mask_obs: NDArray[np.bool] | None = None,
+) -> A | tuple[A, _Stat, _Stat]:
     if copy:
-        X = X.copy()
-    mask_obs = _check_mask(X, mask_obs, "obs")
-    if mask_obs is not None:
-        scale_rv = scale_array(
-            X[mask_obs, :],
-            zero_center=zero_center,
-            max_value=max_value,
-            copy=False,
-            return_mean_std=return_mean_std,
-            mask_obs=None,
-        )
+        x = x.copy()
 
-        if return_mean_std:
-            X[mask_obs, :], mean, std = scale_rv
-            return X, mean, std
-        else:
-            X[mask_obs, :] = scale_rv
-            return X
-
+    if isinstance(zero_center, Default):
+        if settings.preset.scale.zero_center is None:
+            msg = "scale() missing 1 required keyword argument: 'zero_center'"
+            raise TypeError(msg)
+        zero_center = settings.preset.scale.zero_center
     if not zero_center and max_value is not None:
         logg.info(  # Be careful of what? This should be more specific
             "... be careful when using `max_value` without `zero_center`."
         )
+    x = _cast_to_float(x)
 
-    if np.issubdtype(X.dtype, np.integer):
-        logg.info(
-            "... as scaling leads to float results, integer "
-            "input is cast to float, returning copy."
+    mask = _mask_arg(mask, mask_obs, dim="obs")
+    mask = (
+        # For CSR matrices, default to a set mask to take the `scale_array_masked` path.
+        # This is faster than the maskless `axis_mul_or_truediv` path.
+        np.ones(x.shape[0], dtype=np.bool)
+        if isinstance(x, CSRBase) and mask is None and not zero_center
+        else _check_mask(x, mask, "obs")
+    )
+    if mask is not None:
+        return scale_array_masked(
+            x,
+            mask,
+            zero_center=zero_center,
+            max_value=max_value,
+            return_mean_std=return_mean_std,
         )
-        X = X.astype(float)
 
-    mean, var = _get_mean_var(X)
-    std = np.sqrt(var)
-    std[std == 0] = 1
-    if zero_center:
-        if isinstance(X, DaskArray) and issparse(X._meta):
-            warnings.warn(
-                "zero-center being used with `DaskArray` sparse chunks. "
-                "This can be bad if you have large chunks or intend to eventually read the whole data into memory.",
-                UserWarning,
-            )
-        X -= mean
+    x, mean, std = _center_and_std(x, zero_center=zero_center)
 
-    X = axis_mul_or_truediv(
-        X,
+    x = axis_mul_or_truediv(
+        x,
         std,
         op=truediv,
-        out=X if isinstance(X, np.ndarray) or issparse(X) else None,
+        out=x if isinstance(x, np.ndarray | CSBase) else None,
         axis=1,
     )
 
     # do the clipping
     if max_value is not None:
-        logg.debug(f"... clipping at max_value {max_value}")
-        if isinstance(X, DaskArray):
-            clip = clip_set if issparse(X._meta) else clip_array
-            X = X.map_blocks(clip, max_value=max_value, zero_center=zero_center)
-        elif issparse(X):
-            X.data = clip_array(X.data, max_value=max_value, zero_center=False)
-        else:
-            X = clip_array(X, max_value=max_value, zero_center=zero_center)
+        x = clip(x, max_value=max_value, zero_center=zero_center)
     if return_mean_std:
-        return X, mean, std
+        return x, mean, std
     else:
-        return X
+        return x
 
 
-@scale.register(csr_matrix)
-@scale.register(csc_matrix)
-def scale_sparse(
-    X: _CSMatrix,
+def scale_array_masked[A: _Array](
+    x: A,
+    mask_obs: NDArray[np.bool],
     *,
     zero_center: bool = True,
     max_value: float | None = None,
-    copy: bool = False,
     return_mean_std: bool = False,
-    mask_obs: NDArray[np.bool_] | None = None,
-) -> np.ndarray | tuple[np.ndarray, NDArray[np.float64], NDArray[np.float64]]:
-    # need to add the following here to make inplace logic work
-    if zero_center:
-        logg.info(
-            "... as `zero_center=True`, sparse input is "
-            "densified and may lead to large memory consumption"
-        )
-        X = X.toarray()
-        copy = False  # Since the data has been copied
-        return scale_array(
-            X,
-            zero_center=zero_center,
-            copy=copy,
-            max_value=max_value,
-            return_mean_std=return_mean_std,
+) -> A | tuple[A, _Stat, _Stat]:
+    if isinstance(x, CSBase) and not zero_center:
+        if isinstance(x, CSCBase):
+            x = x.tocsr()
+        mean, var = mean_var(x[mask_obs, :], axis=0, correction=1)
+        std = np.sqrt(var)
+        std[std == 0] = 1
+
+        scale_and_clip_csr(
+            x.indptr,
+            x.indices,
+            x.data,
+            std=std,
             mask_obs=mask_obs,
-        )
-    elif mask_obs is None:
-        return scale_array(
-            X,
-            zero_center=zero_center,
-            copy=copy,
             max_value=max_value,
-            return_mean_std=return_mean_std,
-            mask_obs=mask_obs,
         )
     else:
-        if isinstance(X, csc_matrix):
-            X = X.tocsr()
-        elif copy:
-            X = X.copy()
-
-        if mask_obs is not None:
-            mask_obs = _check_mask(X, mask_obs, "obs")
-
-    mean, var = _get_mean_var(X[mask_obs, :])
-
-    std = np.sqrt(var)
-    std[std == 0] = 1
-
-    if max_value is None:
-        max_value = 0
-
-    _scale_sparse_numba(
-        X.indptr,
-        X.indices,
-        X.data,
-        std=std.astype(X.dtype),
-        mask_obs=mask_obs,
-        clip=max_value,
-    )
+        x[mask_obs, :], mean, std = scale_array(
+            x[mask_obs, :],
+            zero_center=zero_center,
+            max_value=max_value,
+            return_mean_std=True,
+        )
 
     if return_mean_std:
-        return X, mean, std
+        return x, mean, std
     else:
-        return X
+        return x
 
 
-@scale.register(AnnData)
+@njit
+def scale_and_clip_csr(
+    indptr: NDArray[np.integer],
+    indices: NDArray[np.integer],
+    data: NDArray[np.floating],
+    *,
+    std: NDArray[np.floating],
+    mask_obs: NDArray[np.bool],
+    max_value: float | None,
+) -> None:
+    for i in numba.prange(len(indptr) - 1):
+        if mask_obs[i]:
+            for j in range(indptr[i], indptr[i + 1]):
+                if max_value is not None:
+                    data[j] = min(max_value, data[j] / std[indices[j]])
+                else:
+                    data[j] /= std[indices[j]]
+
+
+@_scale.register(AnnData)
 def scale_anndata(
     adata: AnnData,
     *,
-    zero_center: bool = True,
+    zero_center: bool | Default = Default(preset=("scale", "zero_center")),
     max_value: float | None = None,
-    copy: bool = False,
+    use: RepAcc | str | None = None,
+    out: RepAcc | str | ScaleOut | bool = False,
+    mask: Mask | None = None,
     layer: str | None = None,
     obsm: str | None = None,
-    mask_obs: NDArray[np.bool_] | str | None = None,
-) -> AnnData | None:
-    adata = adata.copy() if copy else adata
+    mask_obs: Mask | None = None,
+) -> ScaleResult | None:
+    use = _resolve_obs(use)
+    mask = _mask_arg(mask, mask_obs, dim="obs")
     str_mean_std = ("mean", "std")
-    if mask_obs is not None:
-        if isinstance(mask_obs, str):
-            str_mean_std = (f"mean of {mask_obs}", f"std of {mask_obs}")
+    if mask is not None:
+        if isinstance(mask, str | AdRef):
+            str_mean_std = (f"mean of {mask}", f"std of {mask}")
         else:
             str_mean_std = ("mean with mask", "std with mask")
-        mask_obs = _check_mask(adata, mask_obs, "obs")
-    view_to_actual(adata)
-    X = _get_obs_rep(adata, layer=layer, obsm=obsm)
-    raise_not_implemented_error_if_backed_type(X, "scale")
-    X, adata.var[str_mean_std[0]], adata.var[str_mean_std[1]] = scale(
-        X,
-        zero_center=zero_center,
-        max_value=max_value,
-        copy=False,  # because a copy has already been made, if it were to be made
-        return_mean_std=True,
-        mask_obs=mask_obs,
+        mask = _check_mask(adata, mask, "obs")
+    # the scaled matrix goes back to where it was read from by default
+    src = _use_dest(use, layer=layer, obsm=obsm)
+    dests = _out_dests(
+        out,
+        None,
+        dests=lambda _: ScaleResult(
+            src, dict(var=str_mean_std[0]), dict(var=str_mean_std[1])
+        ),
+        kinds=SCALE_KINDS,
     )
-    _set_obs_rep(adata, X, layer=layer, obsm=obsm)
-    return adata if copy else None
+    view_to_actual(adata)
+    x = _get_arr(adata, use, layer=layer, obsm=obsm)
+    raise_not_implemented_error_if_backed_type(x, "scale")
+    vals = ScaleResult(
+        *_scale(
+            x,
+            zero_center=zero_center,
+            max_value=max_value,
+            # scaling is in-place, so leave the source alone unless we write back over it
+            copy=dests is True or src != dests[1].scaled,
+            return_mean_std=True,
+            mask=mask,
+        )
+    )
+    if dests is True:
+        return vals
+    _write_dests(adata, vals, dests[1])
+    return None

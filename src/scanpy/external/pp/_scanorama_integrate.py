@@ -5,16 +5,19 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
+from scverse_misc import Deprecation, deprecated
 
-from ..._compat import old_positionals
 from ..._utils._doctests import doctest_needs
 
 if TYPE_CHECKING:
     from anndata import AnnData
 
 
-@old_positionals(
-    "basis", "adjusted_basis", "knn", "sigma", "approx", "alpha", "batch_size"
+@deprecated(
+    Deprecation(
+        "1.13.0",
+        "Use `snapatac2.pp.scanorama_integrate <https://scverse.org/SnapATAC2/api/_autosummary/snapatac2.pp.scanorama_integrate.html>`_ instead.",
+    )
 )
 @doctest_needs("scanorama")
 def scanorama_integrate(
@@ -87,7 +90,8 @@ def scanorama_integrate(
     >>> import scanpy as sc
     >>> import scanpy.external as sce
     >>> adata = sc.datasets.pbmc3k()
-    >>> sc.pp.recipe_zheng17(adata)
+    >>> sc.pp.normalize_total(adata)
+    >>> sc.pp.log1p(adata)
     >>> sc.pp.pca(adata)
 
     We now arbitrarily assign a batch metadata variable to each cell
@@ -101,6 +105,8 @@ def scanorama_integrate(
     ``adata.obsm`` containing the Scanorama embeddings.
 
     >>> sce.pp.scanorama_integrate(adata, "batch", verbose=1)
+    FutureWarning: The function scanorama_integrate is deprecated and will be removed in the future. Use `snapatac2.pp.scanorama_integrate <https://scverse.org/SnapATAC2/api/_autosummary/snapatac2.pp.scanorama_integrate.html>`_ instead.
+        sce.pp.scanorama_integrate(adata, "batch", verbose=1)
     Processing datasets a <=> b
     >>> "X_scanorama" in adata.obsm
     True
@@ -108,9 +114,9 @@ def scanorama_integrate(
     """
     try:
         import scanorama
-    except ImportError:
-        msg = "\nplease install Scanorama:\n\n\tpip install scanorama"
-        raise ImportError(msg)
+    except ImportError as e:
+        e.add_note("Please install `scanorama` and try again.")
+        raise
 
     # Get batch indices in linear time.
     curr_batch = None

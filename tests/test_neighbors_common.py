@@ -4,9 +4,9 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+from fast_array_utils.stats import is_constant
 from sklearn.neighbors import KNeighborsTransformer
 
-from scanpy._utils.compute.is_constant import is_constant
 from scanpy.neighbors._common import (
     _get_sparse_matrix_from_indices_distances,
     _has_self_column,
@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
     from scipy import sparse
 
+    from scanpy._compat import CSRBase
+
 
 def mk_knn_matrix(
     n_obs: int,
@@ -26,9 +28,10 @@ def mk_knn_matrix(
     *,
     style: Literal["basic", "rapids", "sklearn"],
     duplicates: bool = False,
-) -> sparse.csr_matrix:
+) -> CSRBase:
+    rng = np.random.default_rng()
     n_col = n_neighbors + (1 if style == "sklearn" else 0)
-    dists = np.abs(np.random.randn(n_obs, n_col)) + 1e-8
+    dists = np.abs(rng.standard_normal((n_obs, n_col))) + 1e-8
     idxs = np.arange(n_obs * n_col).reshape((n_col, n_obs)).T
     if style == "rapids":
         idxs[:, 0] += 1  # does not include cell itself
@@ -78,13 +81,16 @@ def test_ind_dist_shortcut_manual(
         pytest.param(
             lambda n_obs, n_neighbors: KNeighborsTransformer(
                 n_neighbors=n_neighbors
-            ).fit_transform(np.random.randn(n_obs, n_obs // 4)),
+            ).fit_transform(
+                np.random.default_rng().standard_normal((n_obs, n_obs // 4))
+            ),
             id="sklearn_auto",
         )
     ],
 )
 def test_ind_dist_shortcut_premade(
-    n_neighbors: int | None, mk_mat: Callable[[int, int], sparse.csr_matrix]
+    n_neighbors: int | None,
+    mk_mat: Callable[[int, int], sparse.csr_matrix],  # noqa: TID251
 ):
     n_obs = 10
     if n_neighbors is None:

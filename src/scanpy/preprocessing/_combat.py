@@ -5,16 +5,22 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 from numpy import linalg as la
-from scipy.sparse import issparse
+from scverse_misc import Deprecation, deprecated_arg
 
 from .. import logging as logg
-from .._compat import old_positionals
-from .._utils import sanitize_anndata
+from .._compat import CSBase
+from .._docs import doc_out, doc_ref_compat, doc_use
+from .._settings import Default
+from .._utils import _doc_params, dim_acc, sanitize_anndata
+from ..get._out import _legacy_out, _write_out
+from ..get._use import _get_arr, _obs_df, _ref_arg, _resolve_obs, _resolve_ref
 
 if TYPE_CHECKING:
     from collections.abc import Collection
 
     from anndata import AnnData
+
+    from ..get._types import AdRef, RepAcc
 
 
 def _design_matrix(
@@ -44,27 +50,27 @@ def _design_matrix(
         return_type="dataframe",
     )
     model = model.drop([batch_key], axis=1)
-    numerical_covariates = model.select_dtypes("number").columns.values
+    numerical_covariates = model.select_dtypes("number").columns.array
 
     logg.info(f"Found {design.shape[1]} batches\n")
-    other_cols = [c for c in model.columns.values if c not in numerical_covariates]
+    other_cols = [c for c in model.columns.array if c not in numerical_covariates]
 
     if other_cols:
         col_repr = " + ".join(f"Q('{x}')" for x in other_cols)
         factor_matrix = patsy.dmatrix(
-            f"~ 0 + {col_repr}", model[other_cols], return_type="dataframe"
-        )
+            f"~ {col_repr}", model[other_cols], return_type="dataframe"
+        ).drop(columns="Intercept")
 
         design = pd.concat((design, factor_matrix), axis=1)
         logg.info(f"Found {len(other_cols)} categorical variables:")
-        logg.info("\t" + ", ".join(other_cols) + "\n")
+        logg.info(f"\t{', '.join(other_cols)}\n")
 
     if numerical_covariates is not None:
         logg.info(f"Found {len(numerical_covariates)} numerical variables:")
-        logg.info("\t" + ", ".join(numerical_covariates) + "\n")
+        logg.info(f"\t{', '.join(numerical_covariates)}\n")
 
-        for nC in numerical_covariates:
-            design[nC] = model[nC]
+        for n_c in numerical_covariates:
+            design[n_c] = model[n_c]
 
     return design
 
@@ -99,7 +105,7 @@ def _standardize_data(
     """
     # compute the design matrix
     batch_items = model.groupby(batch_key, observed=True).groups.items()
-    batch_levels, batch_info = zip(*batch_items)
+    batch_levels, batch_info = zip(*batch_items, strict=True)
     n_batch = len(batch_info)
     n_batches = np.array([len(v) for v in batch_info])
     n_array = float(sum(n_batches))
@@ -107,40 +113,50 @@ def _standardize_data(
     design = _design_matrix(model, batch_key, batch_levels)
 
     # compute pooled variance estimator
-    B_hat = np.dot(np.dot(la.inv(np.dot(design.T, design)), design.T), data.T)
-    grand_mean = np.dot((n_batches / n_array).T, B_hat[:n_batch, :])
-    var_pooled = (data - np.dot(design, B_hat).T) ** 2
-    var_pooled = np.dot(var_pooled, np.ones((int(n_array), 1)) / int(n_array))
+    b_hat = np.dot(np.dot(la.inv(np.dot(design.T, design)), design.T), data.T)
+    grand_mean = np.dot((n_batches / n_array).T, b_hat[:n_batch, :])
+    var_pooled = (
+        (data - np.dot(design, b_hat).T).pow(2).to_numpy().mean(axis=1, keepdims=True)
+    )
 
     # Compute the means
     if np.sum(var_pooled == 0) > 0:
         print(f"Found {np.sum(var_pooled == 0)} genes with zero variance.")
-    stand_mean = np.dot(
-        grand_mean.T.reshape((len(grand_mean), 1)), np.ones((1, int(n_array)))
-    )
-    tmp = np.array(design.copy())
+    tmp = design.to_numpy(copy=True)
     tmp[:, :n_batch] = 0
-    stand_mean += np.dot(tmp, B_hat).T
+    stand_mean = grand_mean[:, np.newaxis] + np.dot(tmp, b_hat).T
 
     # need to be a bit careful with the zero variance genes
     # just set the zero variance genes to zero in the standardized data
     s_data = np.where(
         var_pooled == 0,
         0,
-        ((data - stand_mean) / np.dot(np.sqrt(var_pooled), np.ones((1, int(n_array))))),
+        (data - stand_mean) / np.sqrt(var_pooled),
     )
     s_data = pd.DataFrame(s_data, index=data.index, columns=data.columns)
 
     return s_data, design, var_pooled, stand_mean
 
 
-@old_positionals("covariates", "inplace")
+@_doc_params(
+    use=doc_use("Which matrix to correct.", legacy=()),
+    out=doc_out(),
+    ref=doc_ref_compat,
+)
+@deprecated_arg(
+    "inplace", Deprecation("1.13.0", "Use `out=True` instead of `inplace=False`.")
+)
+@deprecated_arg("key", Deprecation("1.13.0", "Use `batch` instead."))
 def combat(
     adata: AnnData,
-    key: str = "batch",
+    batch: AdRef | str | Default = Default("A.obs['batch']"),
     *,
-    covariates: Collection[str] | None = None,
+    covariates: Collection[AdRef | str] | None = None,
+    use: RepAcc | str | None = None,
+    out: RepAcc | str | bool = False,
+    # deprecated
     inplace: bool = True,
+    key: str | None = None,
 ) -> np.ndarray | None:
     """ComBat function for batch effect correction :cite:p:`Johnson2006,Leek2012,Pedersen2012`.
 
@@ -150,80 +166,151 @@ def combat(
 
     .. _combat.py: https://github.com/brentp/combat.py
 
+    .. array-support:: pp.combat
+
     Parameters
     ----------
     adata
         Annotated data matrix
-    key
-        Key to a categorical annotation from :attr:`~anndata.AnnData.obs`
-        that will be used for batch effect removal.
+    batch
+        A categorical annotation that will be used for batch effect removal,
+        e.g. `A.obs['batch']`. {ref}
     covariates
         Additional covariates besides the batch variable such as adjustment
-        variables or biological condition. This parameter refers to the design
+        variables or biological condition (references or names like `batch`). This parameter refers to the design
         matrix `X` in Equation 2.1 in :cite:t:`Johnson2006` and to the `mod` argument in
         the original combat function in the sva R package.
         Note that not including covariates may introduce bias or lead to the
         removal of biological signal in unbalanced designs.
+    {use}
+    {out}
     inplace
         Whether to replace adata.X or to return the corrected data
+    key
+        The name of a `.obs` column, i.e. `key='b'` is `batch=A.obs['b']`.
 
     Returns
     -------
-    Returns :class:`numpy.ndarray` if `inplace=False`, else returns `None` and sets the following field in the `adata` object:
-
-    `adata.X` : :class:`numpy.ndarray` (dtype `float`)
-        Corrected data matrix.
+    Returns the corrected matrix (a :class:`numpy.ndarray`) if `out=True`, else `None`.
 
     """
-    # check the input
-    if key not in adata.obs_keys():
-        msg = f"Could not find the key {key!r} in adata.obs"
-        raise ValueError(msg)
-
-    if covariates is not None:
-        cov_exist = np.isin(covariates, adata.obs_keys())
-        if np.any(~cov_exist):
-            missing_cov = np.array(covariates)[~cov_exist].tolist()
-            msg = f"Could not find the covariate(s) {missing_cov!r} in adata.obs"
-            raise ValueError(msg)
-
-        if key in covariates:
-            msg = "Batch key and covariates cannot overlap"
-            raise ValueError(msg)
-
-        if len(covariates) != len(set(covariates)):
-            msg = "Covariates must be unique"
-            raise ValueError(msg)
+    out = _legacy_out(out, "inplace", None if inplace else True)
+    use = _resolve_obs(use, rep=True)
+    batch, covariates = _check_refs(batch, key, covariates)
 
     # only works on dense matrices so far
-    X = adata.X.toarray().T if issparse(adata.X) else adata.X.T
-    data = pd.DataFrame(data=X, index=adata.var_names, columns=adata.obs_names)
+    x = _get_arr(adata, use)
+    x = x.toarray().T if isinstance(x, CSBase) else x.T
+    data = pd.DataFrame(data=x, columns=adata.obs_names)
 
     sanitize_anndata(adata)
-
-    # construct a pandas series of the batch annotation
-    model = adata.obs[[key, *(covariates if covariates else [])]]
-    batch_info = model.groupby(key, observed=True).indices.values()
-    n_batch = len(batch_info)
-    n_batches = np.array([len(v) for v in batch_info])
-    n_array = float(sum(n_batches))
+    model, batch_name, batch_info = _model_df(adata, batch, covariates)
 
     # standardize across genes using a pooled variance estimator
     logg.info("Standardizing Data across genes.\n")
-    s_data, design, var_pooled, stand_mean = _standardize_data(model, data, key)
+    s_data, design, var_pooled, stand_mean = _standardize_data(model, data, batch_name)
 
     # fitting the parameters on the standardized data
     logg.info("Fitting L/S model and finding priors\n")
-    batch_design = design[design.columns[:n_batch]]
+    batch_design = design[design.columns[: len(batch_info)]]
+    gamma_star, delta_star = _fit_batch_effects(s_data, batch_design, batch_info)
+
+    logg.info("Adjusting data\n")
+    _remove_batch_effects(s_data, batch_design, batch_info, gamma_star, delta_star)
+    bayesdata = s_data * np.sqrt(var_pooled) + stand_mean
+
+    # put back into the adata object or return
+    x = bayesdata.to_numpy().transpose()
+    return _write_out(adata, x, out=out, use=use)
+
+
+def _check_refs(
+    batch: AdRef | str | Default | None,
+    key: str | None,
+    covariates: Collection[AdRef | str] | None,
+) -> tuple[AdRef | str, list[AdRef | str]]:
+    """Resolve the batch and covariate references and check that they are distinct."""
+    if isinstance(batch, Default):
+        batch = None if key is not None else dim_acc("batch", dim="obs")
+    # `batch` was positional before being renamed from `key`, so keep its strings’ meaning
+    batch = _ref_arg(batch, key, name="batch", legacy_name="key", compat=True)
+    covariates = [] if covariates is None else list(covariates)
+    batch_ref, *cov_refs = (_resolve_ref(r) for r in [batch, *covariates])
+    if batch_ref in cov_refs:
+        msg = "Batch key and covariates cannot overlap"
+        raise ValueError(msg)
+    if len(cov_refs) != len(set(cov_refs)):
+        msg = "Covariates must be unique"
+        raise ValueError(msg)
+    return batch, covariates
+
+
+def _model_df(
+    adata: AnnData, batch: AdRef | str, covariates: list[AdRef | str]
+) -> tuple[pd.DataFrame, str, dict[object, np.ndarray]]:
+    """Get the batch and covariates as a data frame with positional column names.
+
+    Returns it, the batch column's name, and the cell indices of each batch (of at least 2 cells).
+    """
+    # construct a pandas series of the batch annotation
+    try:
+        model = _obs_df(adata, [batch, *covariates])
+    except KeyError as e:
+        msg = f"Could not find the batch or covariate {e} in adata.obs"
+        raise ValueError(msg) from e
+    # the display labels may not be valid in patsy formulas, so use positional ones
+    batch_name, *_ = model.columns = [f"_{i}" for i in range(model.shape[1])]
+    batch_info = model.groupby(batch_name, observed=True).indices
+    n_batches = np.array([len(v) for v in batch_info.values()])
+
+    # check for batches with fewer than 2 cells
+    small_batches = [
+        batch for batch, size in zip(batch_info, n_batches, strict=True) if size < 2
+    ]
+    if small_batches:
+        msg = (
+            f"Batches {small_batches!r} have fewer than 2 cells. "
+            "ComBat requires at least 2 cells per batch to estimate "
+            "within-batch variance. Filter these batches before running combat."
+        )
+        raise ValueError(msg)
+    return model, batch_name, batch_info
+
+
+def _remove_batch_effects(
+    s_data: pd.DataFrame,
+    batch_design: pd.DataFrame,
+    batch_info: dict[object, np.ndarray],
+    gamma_star: np.ndarray,
+    delta_star: np.ndarray,
+) -> None:
+    """Apply the parametric adjustment to the standardized data in place."""
+    for j, batch_idxs in enumerate(batch_info.values()):
+        # we basically subtract the additive batch effect, rescale by the ratio
+        # of multiplicative batch effect to pooled variance
+        # (the overall gene wise mean is added back afterwards)
+        dsq = np.sqrt(delta_star[j, :])
+        numer = np.array(
+            s_data.iloc[:, batch_idxs]
+            - np.dot(batch_design.iloc[batch_idxs], gamma_star).T
+        )
+        s_data.iloc[:, batch_idxs] = numer / dsq[:, np.newaxis]
+
+
+def _fit_batch_effects(
+    s_data: pd.DataFrame,
+    batch_design: pd.DataFrame,
+    batch_info: dict[object, np.ndarray],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Empirical Bayes estimates of the additive and multiplicative batch effects (batches x genes)."""
     # first estimate of the additive batch effect
     gamma_hat = (
         la.inv(batch_design.T @ batch_design) @ batch_design.T @ s_data.T
-    ).values
-    delta_hat = []
-
+    ).to_numpy()
     # first estimate for the multiplicative batch effect
-    for i, batch_idxs in enumerate(batch_info):
-        delta_hat.append(s_data.iloc[:, batch_idxs].var(axis=1))
+    delta_hat = [
+        s_data.iloc[:, batch_idxs].var(axis=1) for batch_idxs in batch_info.values()
+    ]
 
     # empirically fix the prior hyperparameters
     gamma_bar = gamma_hat.mean(axis=1)
@@ -236,7 +323,7 @@ def combat(
     # gamma star and delta star will be our empirical bayes (EB) estimators
     # for the additive and multiplicative batch effect per batch and cell
     gamma_star, delta_star = [], []
-    for i, batch_idxs in enumerate(batch_info):
+    for i, batch_idxs in enumerate(batch_info.values()):
         # temp stores our estimates for the batch effect parameters.
         # temp[0] is the additive batch effect
         # temp[1] is the multiplicative batch effect
@@ -253,34 +340,7 @@ def combat(
         gamma_star.append(gamma)
         delta_star.append(delta)
 
-    logg.info("Adjusting data\n")
-    bayesdata = s_data
-    gamma_star = np.array(gamma_star)
-    delta_star = np.array(delta_star)
-
-    # we now apply the parametric adjustment to the standardized data from above
-    # loop over all batches in the data
-    for j, batch_idxs in enumerate(batch_info):
-        # we basically subtract the additive batch effect, rescale by the ratio
-        # of multiplicative batch effect to pooled variance and add the overall gene
-        # wise mean
-        dsq = np.sqrt(delta_star[j, :])
-        dsq = dsq.reshape((len(dsq), 1))
-        denom = np.dot(dsq, np.ones((1, n_batches[j])))
-        numer = np.array(
-            bayesdata.iloc[:, batch_idxs]
-            - np.dot(batch_design.iloc[batch_idxs], gamma_star).T
-        )
-        bayesdata.iloc[:, batch_idxs] = numer / denom
-
-    vpsq = np.sqrt(var_pooled).reshape((len(var_pooled), 1))
-    bayesdata = bayesdata * np.dot(vpsq, np.ones((1, int(n_array)))) + stand_mean
-
-    # put back into the adata object or return
-    if inplace:
-        adata.X = bayesdata.values.transpose()
-    else:
-        return bayesdata.values.transpose()
+    return np.array(gamma_star), np.array(delta_star)
 
 
 def _it_sol(
@@ -336,11 +396,7 @@ def _it_sol(
     # in the loop, gamma and delta are updated together. they depend on each other. we iterate until convergence.
     while change > conv:
         g_new = (t2 * n * g_hat + d_old * g_bar) / (t2 * n + d_old)
-        sum2 = s_data - g_new.reshape((g_new.shape[0], 1)) @ np.ones(
-            (1, s_data.shape[1])
-        )
-        sum2 = sum2**2
-        sum2 = sum2.sum(axis=1)
+        sum2 = ((s_data - g_new[:, np.newaxis]) ** 2).sum(axis=1)
         d_new = (0.5 * sum2 + b) / (n / 2.0 + a - 1.0)
 
         change = max(

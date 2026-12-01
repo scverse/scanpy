@@ -1,49 +1,84 @@
 from __future__ import annotations
 
 from importlib.util import find_spec
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple, TypedDict
 
 import numpy as np
 import pandas as pd
 from anndata import AnnData
 from scipy import sparse
+from scverse_misc import Deprecation, deprecated_arg
 
 from ... import logging as logg
 from ... import preprocessing as pp
-from ..._compat import old_positionals
-from ...get import _get_obs_rep
+from ..._docs import DEPR_BATCH_KEY, doc_out_multi, doc_rng, doc_use
+from ..._utils import _doc_params, own_deprecations
+from ..._utils.random import _accepts_legacy_random_state, _LegacyRng
+from ...get._out import _out_dests, _write_dests, deprecated_copy
+from ...get._uns import _ref_to_uns
+from ...get._use import _get_arr, _get_vec, _ref_arg, _resolve_layer
 from . import pipeline
 from .core import Scrublet
 
 if TYPE_CHECKING:
-    from ..._compat import _LegacyRandom
+    from collections.abc import Callable
+
+    from numpy.typing import NDArray
+
+    from ..._utils.random import RNGLike, SeedLike
+    from ...get._out import OutKind
+    from ...get._types import AdRef, LayerAcc, VecRef, _SetRep
     from ...neighbors import _Metric, _MetricFn
 
 
-@old_positionals(
-    "batch_key",
-    "sim_doublet_ratio",
-    "expected_doublet_rate",
-    "stdev_doublet_rate",
-    "synthetic_doublet_umi_subsampling",
-    "knn_dist_metric",
-    "normalize_variance",
-    "log_transform",
-    "mean_center",
-    "n_prin_comps",
-    "use_approx_neighbors",
-    "get_doublet_neighbor_parents",
-    "n_neighbors",
-    "threshold",
-    "verbose",
-    "copy",
-    "random_state",
+class ScrubletResult[S = NDArray[np.float64], P = NDArray[np.bool]](NamedTuple):
+    """Outputs of :func:`~scanpy.pp.scrublet`."""
+
+    doublet_score: S
+    """Doublet scores for each observed transcriptome."""
+    predicted_doublet: P
+    """Boolean indicating predicted doublet status."""
+
+
+class ScrubletOut(TypedDict, total=False):
+    """Where a mapping `out` of :func:`~scanpy.pp.scrublet` writes each output, see :class:`~scanpy.pp.ScrubletResult`."""
+
+    doublet_score: VecRef
+    predicted_doublet: VecRef
+
+
+SCRUBLET_KINDS: ScrubletResult[set[OutKind], set[OutKind]] = ScrubletResult(
+    {"obs"}, {"obs"}
 )
-def scrublet(
+"""Where `out` can write the outputs of `pp.scrublet`."""
+
+SCRUBLET_BASES: ScrubletResult[_SetRep, _SetRep] = ScrubletResult(
+    dict(obs="doublet_score"), dict(obs="predicted_doublet")
+)
+
+
+@_accepts_legacy_random_state(0)
+@_doc_params(
+    rng=doc_rng,
+    use=doc_use("Which matrix holds the raw counts.", legacy=(), layers_only=True),
+    out=doc_out_multi(
+        dict(
+            doublet_score="By default written to `A.obs['doublet_score']`.",
+            predicted_doublet="By default written to `A.obs['predicted_doublet']`.",
+        ),
+        example="{'doublet_score': A.obs['scrublet_score']}",
+        returns=":class:`~scanpy.pp.ScrubletResult`",
+        uns=True,
+        primary=False,
+    ),
+)
+@deprecated_arg("batch_key", DEPR_BATCH_KEY)
+@deprecated_copy
+def scrublet(  # noqa: PLR0913
     adata: AnnData,
     adata_sim: AnnData | None = None,
     *,
-    batch_key: str | None = None,
+    batch: AdRef | str | None = None,
     sim_doublet_ratio: float = 2.0,
     expected_doublet_rate: float = 0.05,
     stdev_doublet_rate: float = 0.02,
@@ -58,9 +93,13 @@ def scrublet(
     n_neighbors: int | None = None,
     threshold: float | None = None,
     verbose: bool = True,
+    rng: SeedLike | RNGLike | None = None,
+    use: LayerAcc | str | None = None,
+    out: ScrubletOut | bool = False,
+    # deprecated
     copy: bool = False,
-    random_state: _LegacyRandom = 0,
-) -> AnnData | None:
+    batch_key: str | None = None,
+) -> AnnData | ScrubletResult | None:
     """Predict doublets using Scrublet :cite:p:`Wolock2019`.
 
     Predict cell doublets using a nearest-neighbor classifier of observed
@@ -72,6 +111,8 @@ def scrublet(
     preprocessing, simulate doublets with
     :func:`~scanpy.pp.scrublet_simulate_doublets`, and run the core scrublet
     function :func:`~scanpy.pp.scrublet` with ``adata_sim`` set.
+
+    .. array-support:: pp.scrublet
 
     Parameters
     ----------
@@ -87,8 +128,8 @@ def scrublet(
         :func:`~scanpy.pp.scrublet_simulate_doublets`, with same number of vars
         as adata. This should have been built from adata_obs after
         filtering genes and cells and selcting highly-variable genes.
-    batch_key
-        Optional :attr:`~anndata.AnnData.obs` column name discriminating between batches.
+    batch
+        Optional annotation discriminating between batches, e.g. `A.obs['batch']`.
     sim_doublet_ratio
         Number of doublets to simulate relative to the number of observed
         transcriptomes.
@@ -142,15 +183,20 @@ def scrublet(
         predicted doublets in a 2-D embedding.
     verbose
         If :data:`True`, log progress updates.
+    {rng}
+    {use}
+    {out}
     copy
         If :data:`True`, return a copy of the input ``adata`` with Scrublet results
         added. Otherwise, Scrublet results are added in place.
-    random_state
-        Initial state for doublet simulation and nearest neighbors.
+    batch_key
+        The name of a `.obs` column, i.e. `batch_key='b'` is `batch=A.obs['b']`.
 
     Returns
     -------
-    if ``copy=True`` it returns or else adds fields to ``adata``. Those fields:
+    Returns the outputs as a :class:`~scanpy.pp.ScrubletResult` if `out=True`
+    (without the `.uns` entry), else `None`.
+    By default sets the following fields (see `out` for others):
 
     ``.obs['doublet_score']``
         Doublet scores for each observed transcriptome
@@ -176,60 +222,48 @@ def scrublet(
         scores for observed transcriptomes and simulated doublets.
 
     """
+    rng = np.random.default_rng(rng)
     if threshold is None and not find_spec("skimage"):  # pragma: no cover
         # Scrublet.call_doublets requires `skimage` with `threshold=None` but PCA
         # is called early, which is wasteful if there is not `skimage`
-        msg = "threshold is None and thus scrublet requires skimage, but skimage is not installed."
+        msg = (
+            "`threshold` is None and thus scrublet requires `scikit-image`. "
+            "Please install `scanpy[scrublet]` (or `scikit-image` directly) and try again."
+        )
         raise ValueError(msg)
 
-    if copy:
-        adata = adata.copy()
-
+    dests = _out_dests(
+        out,
+        None,
+        dests=lambda _: SCRUBLET_BASES,
+        kinds=SCRUBLET_KINDS,
+        uns=True,
+        default="scrublet",
+        primary=False,
+    )
     start = logg.info("Running Scrublet")
 
     adata_obs = adata.copy()
+    if (use := _resolve_layer(use)) is not None:
+        adata_obs.X = _get_arr(adata, use)
+    # `adata.obs_names` may contain duplicates, and cells may get filtered out below,
+    # so use unique positional labels to map results back onto `adata` unambiguously.
+    positions = pd.RangeIndex(adata.n_obs).astype(str)
+    adata_obs.obs_names = positions
 
-    def _run_scrublet(ad_obs: AnnData, ad_sim: AnnData | None = None):
+    def _run_scrublet(
+        ad_obs: AnnData, ad_sim: AnnData | None, rng: np.random.Generator
+    ) -> tuple[pd.DataFrame, dict[str, object]]:
         # With no adata_sim we assume the regular use case, starting with raw
         # counts and simulating doublets
-
         if ad_sim is None:
-            pp.filter_genes(ad_obs, min_cells=3)
-            pp.filter_cells(ad_obs, min_genes=3)
-
-            # Doublet simulation will be based on the un-normalised counts, but on the
-            # selection of genes following normalisation and variability filtering. So
-            # we need to save the raw and subset at the same time.
-
-            ad_obs.layers["raw"] = ad_obs.X.copy()
-            pp.normalize_total(ad_obs)
-
-            # HVG process needs log'd data.
-            ad_obs.layers["log1p"] = ad_obs.X.copy()
-            pp.log1p(ad_obs, layer="log1p")
-            pp.highly_variable_genes(ad_obs, layer="log1p")
-            del ad_obs.layers["log1p"]
-            ad_obs = ad_obs[:, ad_obs.var["highly_variable"]].copy()
-
-            # Simulate the doublets based on the raw expressions from the normalised
-            # and filtered object.
-
-            ad_sim = scrublet_simulate_doublets(
+            ad_obs, ad_sim = _preprocess_and_simulate(
                 ad_obs,
-                layer="raw",
                 sim_doublet_ratio=sim_doublet_ratio,
                 synthetic_doublet_umi_subsampling=synthetic_doublet_umi_subsampling,
-                random_seed=random_state,
+                log_transform=log_transform,
+                rng=rng,
             )
-            del ad_obs.layers["raw"]
-            if log_transform:
-                pp.log1p(ad_obs)
-                pp.log1p(ad_sim)
-
-            # Now normalise simulated and observed in the same way
-
-            pp.normalize_total(ad_obs, target_sum=1e6)
-            pp.normalize_total(ad_sim, target_sum=1e6)
 
         ad_obs = _scrublet_call_doublets(
             adata_obs=ad_obs,
@@ -244,79 +278,138 @@ def scrublet(
             knn_dist_metric=knn_dist_metric,
             get_doublet_neighbor_parents=get_doublet_neighbor_parents,
             threshold=threshold,
-            random_state=random_state,
+            rng=rng,
             verbose=verbose,
         )
 
-        return {"obs": ad_obs.obs, "uns": ad_obs.uns["scrublet"]}
+        return ad_obs.obs, ad_obs.uns["scrublet"]
 
-    if batch_key is not None:
-        if batch_key not in adata.obs.columns:
-            msg = (
-                "`batch_key` must be a column of .obs in the input AnnData object,"
-                f"but {batch_key!r} is not in {adata.obs.keys()!r}."
-            )
-            raise ValueError(msg)
-
-        # Run Scrublet independently on batches and return just the
-        # scrublet-relevant parts of the objects to add to the input object
-
-        batches = np.unique(adata.obs[batch_key])
-        scrubbed = [
-            _run_scrublet(
-                adata_obs[adata_obs.obs[batch_key] == batch].copy(),
-                adata_sim,
-            )
-            for batch in batches
-        ]
-        scrubbed_obs = pd.concat([scrub["obs"] for scrub in scrubbed])
-
-        # Now reset the obs to get the scrublet scores
-
-        adata.obs = scrubbed_obs.loc[adata.obs_names.values]
-
-        # Save the .uns from each batch separately
-
-        adata.uns["scrublet"] = {}
-        adata.uns["scrublet"]["batches"] = dict(
-            zip(batches, [scrub["uns"] for scrub in scrubbed])
-        )
-
-        # Record that we've done batched analysis, so e.g. the plotting
-        # function knows what to do.
-
-        adata.uns["scrublet"]["batched_by"] = batch_key
-
+    batch = _ref_arg(batch, batch_key, name="batch", legacy_name="batch_key")
+    if batch is None:
+        scrubbed_obs, uns = _run_scrublet(adata_obs, adata_sim, rng)
     else:
-        scrubbed = _run_scrublet(adata_obs, adata_sim)
+        try:
+            batch_info = np.asarray(_get_vec(adata, batch, dim="obs", compat=True))
+        except KeyError as e:
+            msg = f"Could not find `batch` ({batch!r}) in the input AnnData object."
+            raise ValueError(msg) from e
+        scrubbed_obs, batches_uns = _scrublet_batched(
+            _run_scrublet, adata_obs, adata_sim, batch_info, rng=rng
+        )
+        # Save the .uns from each batch separately, and record that we’ve done
+        # batched analysis, so e.g. the plotting function knows what to do.
+        uns = dict(batches=batches_uns, batched_by=_ref_to_uns(batch, batch_info))
 
-        # Copy outcomes to input object from our processed version
-
-        adata.obs["doublet_score"] = scrubbed["obs"]["doublet_score"]
-        adata.obs["predicted_doublet"] = scrubbed["obs"]["predicted_doublet"]
-        adata.uns["scrublet"] = scrubbed["uns"]
-
+    # Copy outcomes to input object from our processed version
+    scrubbed_obs = scrubbed_obs.reindex(positions)
+    vals = ScrubletResult(
+        *(scrubbed_obs[name].to_numpy() for name in ScrubletResult._fields)
+    )
     logg.info("    Scrublet finished", time=start)
 
-    return adata if copy else None
+    if dests is True:
+        return vals
+    uns_key, dests = dests
+    _write_dests(adata, vals, dests)
+    adata.uns[uns_key] = uns
+    return None
 
 
-def _scrublet_call_doublets(
+def _scrublet_batched(
+    run: Callable[
+        [AnnData, AnnData | None, np.random.Generator],
+        tuple[pd.DataFrame, dict[str, object]],
+    ],
+    adata_obs: AnnData,
+    adata_sim: AnnData | None,
+    batch_info: np.ndarray,
+    *,
+    rng: np.random.Generator,
+) -> tuple[pd.DataFrame, dict[str, dict[str, object]]]:
+    """Run Scrublet independently on the batches of `adata_obs`.
+
+    Returns just the scrublet-relevant parts of the results: the cells’ annotations and each batch’s `.uns`.
+    """
+    batches = np.unique(batch_info)
+    # spawn sub-rngs so this can maybe be parallelized without changing random number generation
+    sub_rngs = rng.spawn(len(batches))
+    scrubbed = [
+        run(adata_obs[batch_info == batch].copy(), adata_sim, sub_rng)
+        for batch, sub_rng in zip(batches, sub_rngs, strict=True)
+    ]
+    scrubbed_obs = pd.concat([obs for obs, _ in scrubbed])
+    return scrubbed_obs, dict(zip(batches, [uns for _, uns in scrubbed], strict=True))
+
+
+def _preprocess_and_simulate(
+    ad_obs: AnnData,
+    *,
+    sim_doublet_ratio: float,
+    synthetic_doublet_umi_subsampling: float,
+    log_transform: bool,
+    rng: np.random.Generator,
+) -> tuple[AnnData, AnnData]:
+    """Filter and normalize raw counts, select HVGs, and simulate doublets from them.
+
+    Returns the observed and simulated data, normalized in the same way.
+    """
+    pp.filter_genes(ad_obs, min_cells=3)
+    pp.filter_cells(ad_obs, min_genes=3)
+
+    # Doublet simulation will be based on the un-normalised counts, but on the
+    # selection of genes following normalisation and variability filtering. So
+    # we need to save the raw and subset at the same time.
+
+    ad_obs.layers["raw"] = ad_obs.X.copy()
+    pp.normalize_total(ad_obs)
+
+    # HVG process needs log'd data.
+    ad_obs.layers["log1p"] = ad_obs.X.copy()
+    with own_deprecations():
+        pp.log1p(ad_obs, layer="log1p")
+        pp.highly_variable_genes(ad_obs, layer="log1p")
+        del ad_obs.layers["log1p"]
+        ad_obs = ad_obs[:, ad_obs.var["highly_variable"]].copy()
+
+        # Simulate the doublets based on the raw expressions from the
+        # normalised and filtered object.
+
+        ad_sim = scrublet_simulate_doublets(
+            ad_obs,
+            layer="raw",
+            sim_doublet_ratio=sim_doublet_ratio,
+            synthetic_doublet_umi_subsampling=synthetic_doublet_umi_subsampling,
+            rng=rng,
+        )
+    del ad_obs.layers["raw"]
+    if log_transform:
+        pp.log1p(ad_obs)
+        pp.log1p(ad_sim)
+
+    # Now normalise simulated and observed in the same way
+
+    pp.normalize_total(ad_obs, target_sum=1e6)
+    pp.normalize_total(ad_sim, target_sum=1e6)
+    return ad_obs, ad_sim
+
+
+@_accepts_legacy_random_state(0)
+def _scrublet_call_doublets(  # noqa: PLR0913
     adata_obs: AnnData,
     adata_sim: AnnData,
     *,
-    n_neighbors: int | None = None,
-    expected_doublet_rate: float = 0.05,
-    stdev_doublet_rate: float = 0.02,
-    mean_center: bool = True,
-    normalize_variance: bool = True,
-    n_prin_comps: int = 30,
-    use_approx_neighbors: bool | None = None,
-    knn_dist_metric: _Metric | _MetricFn = "euclidean",
-    get_doublet_neighbor_parents: bool = False,
-    threshold: float | None = None,
-    random_state: _LegacyRandom = 0,
-    verbose: bool = True,
+    n_neighbors: int | None,
+    expected_doublet_rate: float,
+    stdev_doublet_rate: float,
+    mean_center: bool,
+    normalize_variance: bool,
+    n_prin_comps: int,
+    use_approx_neighbors: bool | None,
+    knn_dist_metric: _Metric | _MetricFn,
+    get_doublet_neighbor_parents: bool,
+    threshold: float | None,
+    rng: np.random.Generator,
+    verbose: bool,
 ) -> AnnData:
     """Core function for predicting doublets using Scrublet :cite:p:`Wolock2019`.
 
@@ -374,8 +467,8 @@ def _scrublet_call_doublets(
         practice to check the threshold visually using the
         `doublet_scores_sim_` histogram and/or based on co-localization of
         predicted doublets in a 2-D embedding.
-    random_state
-        Initial state for doublet simulation and nearest neighbors.
+    rng
+        Random number generator for doublet simulation and nearest neighbors.
     verbose
         If :data:`True`, log progress updates.
 
@@ -399,10 +492,14 @@ def _scrublet_call_doublets(
         Dictionary of Scrublet parameters
 
     """
+    meta_random_state = (
+        dict(random_state=rng.arg) if isinstance(rng, _LegacyRng) else {}
+    )
+
     # Estimate n_neighbors if not provided, and create scrublet object.
 
     if n_neighbors is None:
-        n_neighbors = int(round(0.5 * np.sqrt(adata_obs.shape[0])))
+        n_neighbors = round(0.5 * np.sqrt(adata_obs.shape[0]))
 
     # Note: Scrublet() will sparse adata_obs.X if it's not already, but this
     # matrix won't get used if we pre-set the normalised slots.
@@ -412,14 +509,14 @@ def _scrublet_call_doublets(
         n_neighbors=n_neighbors,
         expected_doublet_rate=expected_doublet_rate,
         stdev_doublet_rate=stdev_doublet_rate,
-        random_state=random_state,
+        rng=rng,
     )
 
     # Ensure normalised matrix sparseness as Scrublet does
     # https://github.com/swolock/scrublet/blob/67f8ecbad14e8e1aa9c89b43dac6638cebe38640/src/scrublet/scrublet.py#L100
 
-    scrub._counts_obs_norm = sparse.csc_matrix(adata_obs.X)
-    scrub._counts_sim_norm = sparse.csc_matrix(adata_sim.X)
+    scrub._counts_obs_norm = sparse.csc_matrix(adata_obs.X)  # noqa: TID251
+    scrub._counts_sim_norm = sparse.csc_matrix(adata_sim.X)  # noqa: TID251
 
     scrub.doublet_parents_ = adata_sim.obsm["doublet_parents"]
 
@@ -438,11 +535,11 @@ def _scrublet_call_doublets(
 
     if mean_center:
         logg.info("Embedding transcriptomes using PCA...")
-        pipeline.pca(scrub, n_prin_comps=n_prin_comps, random_state=scrub._random_state)
+        pipeline.pca(scrub, n_prin_comps=n_prin_comps, svd_solver="arpack", rng=rng)
     else:
         logg.info("Embedding transcriptomes using Truncated SVD...")
         pipeline.truncated_svd(
-            scrub, n_prin_comps=n_prin_comps, random_state=scrub._random_state
+            scrub, n_prin_comps=n_prin_comps, algorithm="arpack", rng=rng
         )
 
     # Score the doublets
@@ -469,12 +566,13 @@ def _scrublet_call_doublets(
         "parameters": {
             "expected_doublet_rate": expected_doublet_rate,
             "sim_doublet_ratio": (
-                adata_sim.uns.get("scrublet", {})
+                adata_sim.uns
+                .get("scrublet", {})
                 .get("parameters", {})
                 .get("sim_doublet_ratio", None)
             ),
             "n_neighbors": n_neighbors,
-            "random_state": random_state,
+            **meta_random_state,
         },
     }
 
@@ -499,18 +597,25 @@ def _scrublet_call_doublets(
     return adata_obs
 
 
-@old_positionals(
-    "layer", "sim_doublet_ratio", "synthetic_doublet_umi_subsampling", "random_seed"
+@_doc_params(
+    use=doc_use(
+        "Which matrix holds the raw counts.", legacy=("layer",), layers_only=True
+    )
 )
+@_accepts_legacy_random_state(0)
+@deprecated_arg("layer", Deprecation("1.13.0", "Use `use` instead."))
 def scrublet_simulate_doublets(
     adata: AnnData,
     *,
+    use: LayerAcc | str | None = None,
     layer: str | None = None,
     sim_doublet_ratio: float = 2.0,
     synthetic_doublet_umi_subsampling: float = 1.0,
-    random_seed: _LegacyRandom = 0,
+    rng: SeedLike | RNGLike | None = None,
 ) -> AnnData:
     """Simulate doublets by adding the counts of random observed transcriptome pairs.
+
+    .. array-support:: pp.scrublet_simulate_doublets
 
     Parameters
     ----------
@@ -519,8 +624,7 @@ def scrublet_simulate_doublets(
         correspond to cells and columns to genes. Genes should have been
         filtered for expression and variability, and the object should contain
         raw expression of the same dimensions.
-    layer
-        Layer of adata where raw values are stored, or 'X' if values are in .X.
+    {use}
     sim_doublet_ratio
         Number of doublets to simulate relative to the number of observed
         transcriptomes. If `None`, self.sim_doublet_ratio is used.
@@ -550,8 +654,8 @@ def scrublet_simulate_doublets(
         scores for observed transcriptomes and simulated doublets.
 
     """
-    X = _get_obs_rep(adata, layer=layer)
-    scrub = Scrublet(X, random_state=random_seed)
+    x = _get_arr(adata, _resolve_layer(use), layer=layer)
+    scrub = Scrublet(x, rng=rng)
 
     scrub.simulate_doublets(
         sim_doublet_ratio=sim_doublet_ratio,

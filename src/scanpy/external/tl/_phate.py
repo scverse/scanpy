@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from scverse_misc import Deprecation, deprecated
+
 from ... import logging as logg
-from ..._compat import old_positionals
 from ..._settings import settings
 from ..._utils._doctests import doctest_needs
 
@@ -14,26 +15,17 @@ if TYPE_CHECKING:
 
     from anndata import AnnData
 
-    from ..._compat import _LegacyRandom
+    from ..._utils.random import _LegacyRandom
 
 
-@old_positionals(
-    "k",
-    "a",
-    "n_landmark",
-    "t",
-    "gamma",
-    "n_pca",
-    "knn_dist",
-    "mds_dist",
-    "mds",
-    "n_jobs",
-    "random_state",
-    "verbose",
-    "copy",
+@deprecated(
+    Deprecation(
+        "1.13.0",
+        "Use the `phate <https://github.com/KrishnaswamyLab/PHATE>`_ package directly.",
+    )
 )
 @doctest_needs("phate")
-def phate(
+def phate(  # noqa: PLR0913
     adata: AnnData,
     n_components: int = 2,
     *,
@@ -59,7 +51,7 @@ def phate(
     visualization of biological progressions.
 
     For more information and access to the object-oriented interface, read the
-    `PHATE documentation <https://phate.readthedocs.io/>`__.  For
+    :doc:`PHATE documentation <phate:index>`.  For
     tutorials, bug reports, and R/MATLAB implementations, visit the `PHATE
     GitHub page <https://github.com/KrishnaswamyLab/PHATE/>`__. For help
     using PHATE, go `here <https://krishnaswamylab.org/get-help>`__.
@@ -111,8 +103,8 @@ def phate(
     random_state
         Random seed. Defaults to the global `numpy` random number generator
     verbose
-        If `True` or an `int`/`Verbosity` ≥ 2/`hint`, print status messages.
-        If `None`, `sc.settings.verbosity` is used.
+        If `True` or an :class:`int`/:class:`~scanpy.Verbosity` ≥ 2/:attr:`~scanpy.Verbosity.hint`, print status messages.
+        If `None`, :attr:`scanpy.settings.verbosity` is used.
     copy
         Return a copy instead of writing to `adata`.
     kwargs
@@ -139,9 +131,13 @@ def phate(
     (2000, 100)
     >>> adata = AnnData(tree_data)
     >>> sce.tl.phate(adata, k=5, a=20, t=150)
+    FutureWarning: The function phate is deprecated and will be removed in the future. Use the `phate <https://github.com/KrishnaswamyLab/PHATE>`_ package directly.
+        sce.tl.phate(adata, k=5, a=20, t=150)
     >>> adata.obsm["X_phate"].shape
     (2000, 2)
     >>> sce.pl.phate(adata)
+    FutureWarning: The function phate is deprecated and will be removed in the future. Use :func:`scanpy.pl.embedding` with ``basis='phate'`` instead.
+        sce.pl.phate(adata)
 
     """
     start = logg.info("computing PHATE")
@@ -151,13 +147,10 @@ def phate(
     n_jobs = settings.n_jobs if n_jobs is None else n_jobs
     try:
         import phate
-    except ImportError:
-        msg = (
-            "You need to install the package `phate`: please run `pip install "
-            "--user phate` in a terminal."
-        )
-        raise ImportError(msg)
-    X_phate = phate.PHATE(
+    except ImportError as e:
+        e.add_note("Please install `phate` and try again.")
+        raise
+    x_phate = phate.PHATE(
         n_components=n_components,
         k=k,
         a=a,
@@ -174,7 +167,7 @@ def phate(
         **kwargs,
     ).fit_transform(adata)
     # update AnnData instance
-    adata.obsm["X_phate"] = X_phate  # annotate samples with PHATE coordinates
+    adata.obsm["X_phate"] = x_phate  # annotate samples with PHATE coordinates
     logg.info(
         "    finished",
         time=start,

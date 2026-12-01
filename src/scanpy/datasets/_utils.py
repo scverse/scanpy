@@ -1,23 +1,21 @@
 from __future__ import annotations
 
-import warnings
-from functools import wraps
+from functools import cache, wraps
+from importlib.resources import as_file, files
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-import anndata as ad
-from packaging.version import Version
+from scverse_misc.datasets import fetch, parse_registry, register_loader
 
 from .._settings import settings
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from typing import ParamSpec, TypeVar
 
-    P = ParamSpec("P")
-    R = TypeVar("R")
+    from scverse_misc.datasets import DatasetEntry, DownloadCB
 
 
-def check_datasetdir_exists(f: Callable[P, R]) -> Callable[P, R]:
+def check_datasetdir_exists[**P, R](f: Callable[P, R]) -> Callable[P, R]:
     @wraps(f)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         settings.datasetdir.mkdir(exist_ok=True)
@@ -26,16 +24,21 @@ def check_datasetdir_exists(f: Callable[P, R]) -> Callable[P, R]:
     return wrapper
 
 
-def filter_oldformatwarning(f: Callable[P, R]) -> Callable[P, R]:
-    """Filter anndata.OldFormatWarning from being thrown by the wrapped function."""
+@register_loader("scanpy")
+def _load_file(entry: DatasetEntry, target: Path, download: DownloadCB, /) -> Path:
+    """Download the single file making up `entry` and return its path."""
+    (file,) = entry.files
+    # `target` is `datasetdir/scanpy`; its parent keeps scanpy’s flat layout.
+    return Path(download(file, dest=target.parent))
 
-    @wraps(f)
-    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        with warnings.catch_warnings():
-            if Version(ad.__version__).release >= (0, 8):
-                warnings.filterwarnings(
-                    "ignore", category=ad.OldFormatWarning, module="anndata"
-                )
-            return f(*args, **kwargs)
 
-    return wrapper
+@cache
+def _registry() -> tuple[str | None, dict[str, DatasetEntry]]:
+    with as_file(files(__package__) / "registry.yaml") as path:
+        return parse_registry(path)
+
+
+def fetch_dataset(name: str) -> Path:
+    """Download `name` into :attr:`~scanpy.settings.datasetdir` if needed, return its path."""
+    base_url, datasets = _registry()
+    return fetch(datasets[name], settings.datasetdir, base_url=base_url)

@@ -6,6 +6,7 @@ This is kept seperate from the helpers file because it relies on pytest.
 from __future__ import annotations
 
 import warnings
+from collections import defaultdict
 from contextlib import chdir
 from typing import TYPE_CHECKING
 
@@ -24,12 +25,12 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 __all__ = [
-    "float_dtype",
     "_doctest_env",
-    "pbmc3ks_parametrized_session",
+    "backed_adata",
+    "float_dtype",
     "pbmc3k_parametrized",
     "pbmc3k_parametrized_small",
-    "backed_adata",
+    "pbmc3ks_parametrized_session",
 ]
 
 
@@ -39,10 +40,10 @@ def float_dtype(request):
 
 
 @pytest.fixture
-def _doctest_env(cache: pytest.Cache, tmp_path: Path) -> Generator[None, None, None]:
+def _doctest_env(cache: pytest.Cache, tmp_path: Path) -> Generator[None]:
     showwarning_orig = warnings.showwarning
 
-    def showwarning(message, category, filename, lineno, file=None, line=None):  # noqa: PLR0917
+    def showwarning(message, category, filename, lineno, file=None, line=None) -> None:  # noqa: PLR0917
         if file is None:
             if line is None:
                 import linecache
@@ -53,10 +54,13 @@ def _doctest_env(cache: pytest.Cache, tmp_path: Path) -> Generator[None, None, N
         else:
             showwarning_orig(message, category, filename, lineno, file, line)
 
+    # ignore plt.show() warning only in doctests.
+    warnings.filterwarnings("ignore", r".*[aA]gg.*cannot.*show", UserWarning)
     # make errors visible and the rest ignored
+    action_map = defaultdict(lambda: "ignore", error="default")
     warnings.filters = [
-        ("default", *rest) for action, *rest in warnings.filters if action == "error"
-    ] + [("ignore", None, Warning, None, 0)]
+        (action_map[action], *rest) for action, *rest in warnings.filters
+    ]
 
     warnings.showwarning = showwarning
     with chdir(tmp_path):

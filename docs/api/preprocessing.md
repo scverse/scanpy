@@ -1,4 +1,4 @@
-## Preprocessing: `pp`
+# Preprocessing: `pp`
 
 ```{eval-rst}
 .. module:: scanpy.pp
@@ -10,17 +10,17 @@
 
 Filtering of highly-variable genes, batch-effect correction, per-cell normalization, preprocessing recipes.
 
-Any transformation of the data matrix that is not a *tool*. Other than *tools*, preprocessing steps usually don't return an easily interpretable annotation, but perform a basic transformation on the data matrix.
+Any transformation of the data matrix that is not a *tool*. Other than *tools*, preprocessing steps usually don’t return an easily interpretable annotation, but perform a basic transformation on the data matrix.
 
-### Basic Preprocessing
+## Basic Preprocessing
 
 For visual quality control, see {func}`~scanpy.pl.highest_expr_genes` and
-{func}`~scanpy.pl.filter_genes_dispersion` in {mod}`scanpy.pl`.
+{func}`~scanpy.pl.highly_variable_genes` in {mod}`scanpy.pl`.
 
 ```{eval-rst}
 .. autosummary::
    :nosignatures:
-   :toctree: ../generated/
+   :toctree: generated/
 
    pp.calculate_qc_metrics
    pp.filter_cells
@@ -29,27 +29,19 @@ For visual quality control, see {func}`~scanpy.pl.highest_expr_genes` and
    pp.log1p
    pp.pca
    pp.normalize_total
+   pp.normalize_shifted_clr
    pp.regress_out
    pp.scale
    pp.sample
    pp.downsample_counts
 ```
 
-### Recipes
+(pp-data-integration)=
 
-```{eval-rst}
-.. autosummary::
-   :nosignatures:
-   :toctree: generated/
+## Data integration
 
-   pp.recipe_zheng17
-   pp.recipe_weinreb17
-   pp.recipe_seurat
-```
-
-### Batch effect correction
-
-Also see {ref}`data-integration`. Note that a simple batch correction method is available via {func}`pp.regress_out`. Checkout {mod}`scanpy.external` for more.
+Batch effect correction and other data integration.
+Note that a simple batch correction method is available via {func}`pp.regress_out`.
 
 ```{eval-rst}
 .. autosummary::
@@ -57,9 +49,13 @@ Also see {ref}`data-integration`. Note that a simple batch correction method is 
    :toctree: generated/
 
    pp.combat
+   pp.harmony_integrate
 ```
 
-### Doublet detection
+Batches can also be integrated at the level of the neighbor graph using {func}`pp.bbknn`.
+Also see {ref}`data integration tools <data-integration>` and external {ref}`external data integration <external-data-integration>`.
+
+## Doublet detection
 
 ```{eval-rst}
 .. autosummary::
@@ -70,13 +66,49 @@ Also see {ref}`data-integration`. Note that a simple batch correction method is 
    pp.scrublet_simulate_doublets
 ```
 
-### Neighbors
+## Sample demultiplexing
 
 ```{eval-rst}
 .. autosummary::
    :nosignatures:
    :toctree: generated/
 
-   pp.neighbors
+   pp.hashsolo
+```
 
+## Neighbors
+
+```{eval-rst}
+.. autosummary::
+   :nosignatures:
+   :toctree: generated/
+
+   pp.bbknn
+   pp.neighbors
+```
+
+## Output types
+
+Functions with several outputs return a `…Result` if passed `out=True`,
+and take a `…Out` mapping as `out` to write each output to a place of choice.
+
+```{eval-rst}
+.. autosummary::
+   :nosignatures:
+   :toctree: generated/
+
+   pp.HashsoloResult
+   pp.HashsoloOut
+   pp.NeighborsResult
+   pp.NeighborsOut
+   pp.NormalizeTotalResult
+   pp.NormalizeTotalOut
+   pp.PcaResult
+   pp.PcaOut
+   pp.QcMetricsResult
+   pp.QcMetricsOut
+   pp.ScaleResult
+   pp.ScaleOut
+   pp.ScrubletResult
+   pp.ScrubletOut
 ```

@@ -5,31 +5,53 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 import scipy as sp
 from scipy.sparse.csgraph import minimum_spanning_tree
+from scverse_misc import Deprecation, deprecated, deprecated_arg
 
 from .. import _utils
 from .. import logging as logg
-from .._compat import old_positionals
+from .._docs import DEPR_NEIGHBORS_KEY, doc_out_key
+from .._utils import _doc_params, own_deprecations
+from ..get._out import _out_key, deprecated_copy
+from ..get._use import _obs_col
 from ..neighbors import Neighbors
+from ..neighbors._common import _neighbors_view
+from ._docs import doc_use_neighbors
 
 if TYPE_CHECKING:
-    from typing import Literal
+    from collections.abc import Mapping, Sequence
+    from typing import Any, Literal
 
+    import networkx as nx
+    import pandas as pd
     from anndata import AnnData
+
+    from ..get._types import AdRef, GraphAcc
 
 _AVAIL_MODELS = {"v1.0", "v1.2"}
 
 
-@old_positionals("use_rna_velocity", "model", "neighbors_key", "copy")
+@_doc_params(
+    use=doc_use_neighbors(meta=True),
+    out=doc_out_key(
+        "the abstracted graph",
+        default="`.uns['paga']` (and the group sizes to `.uns[f'{groups}_sizes']`)",
+    ),
+)
+@deprecated_arg("neighbors_key", DEPR_NEIGHBORS_KEY)
+@deprecated_copy
 def paga(
     adata: AnnData,
-    groups: str | None = None,
+    groups: AdRef | str | None = None,
     *,
     use_rna_velocity: bool = False,
     model: Literal["v1.2", "v1.0"] = "v1.2",
+    use: GraphAcc | str | None = None,
+    out: bool = False,
+    # deprecated
     neighbors_key: str | None = None,
     copy: bool = False,
-) -> AnnData | None:
-    """Map out the coarse-grained connectivity structures of complex manifolds :cite:p:`Wolf2019`.
+) -> AnnData | dict[str, Any] | None:
+    r"""Map out the coarse-grained connectivity structures of complex manifolds :cite:p:`Wolf2019`.
 
     By quantifying the connectivity of partitions (groups, clusters) of the
     single-cell graph, partition-based graph abstraction (PAGA) generates a much
@@ -52,6 +74,8 @@ def paga(
         `init_pos='paga'` to get single-cell embeddings that are typically more
         faithful to the global topology.
 
+    .. array-support:: tl.paga
+
     Parameters
     ----------
     adata
@@ -60,6 +84,8 @@ def paga(
         Key for categorical in `adata.obs`. You can pass your predefined groups
         by choosing any categorical annotation of observations. Default:
         The first present key of `'leiden'` or `'louvain'`.
+        Given by a reference like `A.obs['leiden']`, or by column name
+        (:class:`str`\ s are :meth:`~anndata.acc.AdAcc.resolve`\ d with :attr:`~scanpy.Preset.ScanpyV2Preview`).
     use_rna_velocity
         Use RNA velocity to orient edges in the abstracted graph and estimate
         transitions. Requires that `adata.uns` contains a directed single-cell
@@ -67,6 +93,8 @@ def paga(
         to change in the future.
     model
         The PAGA connectivity model.
+    {use}
+    {out}
     neighbors_key
         If not specified, paga looks `.uns['neighbors']` for neighbors settings
         and `.obsp['connectivities']`, `.obsp['distances']` for connectivities and
@@ -81,14 +109,24 @@ def paga(
 
     Returns
     -------
-    Returns `None` if `copy=False`, else returns an `AnnData` object. Sets the following fields:
+    Returns the following as a :class:`dict` if `out=True`
+    (plus `'sizes'`, the group sizes, unless `use_rna_velocity`), else `None`.
+    By default sets the following fields (see `out` for others):
 
-    `adata.uns['connectivities']` : :class:`numpy.ndarray` (dtype `float`)
+    `adata.uns['paga']['connectivities']` : :class:`numpy.ndarray` (dtype `float`)
         The full adjacency matrix of the abstracted graph, weights correspond to
         confidence in the connectivities of partitions.
-    `adata.uns['connectivities_tree']` : :class:`scipy.sparse.csr_matrix` (dtype `float`)
+        Unless `use_rna_velocity`.
+    `adata.uns['paga']['connectivities_tree']` : :class:`scipy.sparse.csr_matrix` (dtype `float`)
         The adjacency matrix of the tree-like subgraph that best explains
         the topology.
+        Unless `use_rna_velocity`.
+    `adata.uns['paga']['transitions_confidence']` : :class:`scipy.sparse.csr_matrix` (dtype `float`)
+        Confidence of transitions between groups, if `use_rna_velocity`.
+    `adata.uns['paga']['groups']` : :class:`str`
+        The `.obs` column `groups` refers to.
+    `adata.uns[f'{{groups}}_sizes']` : :class:`numpy.ndarray` (dtype `int`)
+        The group sizes, unless `use_rna_velocity`.
 
     Notes
     -----
@@ -105,10 +143,10 @@ def paga(
     pl.paga_compare
 
     """
-    check_neighbors = "neighbors" if neighbors_key is None else neighbors_key
-    if check_neighbors not in adata.uns:
+    if _neighbors_view(adata, use, neighbors_key) is None:
         msg = "You need to run `pp.neighbors` first to compute a neighborhood graph."
         raise ValueError(msg)
+    groups = _obs_col(groups, param="groups")
     if groups is None:
         for k in ("leiden", "louvain"):
             if k in adata.obs.columns:
@@ -124,24 +162,27 @@ def paga(
         msg = f"`groups` key {groups!r} not found in `adata.obs`."
         raise KeyError(msg)
 
-    adata = adata.copy() if copy else adata
+    key = _out_key(out, None, kind="uns", default="paga")
     _utils.sanitize_anndata(adata)
     start = logg.info("running PAGA")
-    paga = PAGA(adata, groups, model=model, neighbors_key=neighbors_key)
-    # only add if not present
-    if "paga" not in adata.uns:
-        adata.uns["paga"] = {}
+    paga = PAGA(adata, groups, model=model, use=use, neighbors_key=neighbors_key)
+    # connectivities and transitions are computed in separate calls, so merge them
+    res = {} if key is True else adata.uns.setdefault(key, {})
     if not use_rna_velocity:
         paga.compute_connectivities()
-        adata.uns["paga"]["connectivities"] = paga.connectivities
-        adata.uns["paga"]["connectivities_tree"] = paga.connectivities_tree
-        # adata.uns['paga']['expected_n_edges_random'] = paga.expected_n_edges_random
-        adata.uns[groups + "_sizes"] = np.array(paga.ns)
+        res["connectivities"] = paga.connectivities
+        res["connectivities_tree"] = paga.connectivities_tree
+        # res['expected_n_edges_random'] = paga.expected_n_edges_random
+        sizes = np.array(paga.ns)
+        if key is True:
+            res["sizes"] = sizes
+        else:
+            adata.uns[f"{groups}_sizes"] = sizes
     else:
         paga.compute_transitions()
-        adata.uns["paga"]["transitions_confidence"] = paga.transitions_confidence
-        # adata.uns['paga']['transitions_ttest'] = paga.transitions_ttest
-    adata.uns["paga"]["groups"] = groups
+        res["transitions_confidence"] = paga.transitions_confidence
+        # res['transitions_ttest'] = paga.transitions_ttest
+    res["groups"] = groups
     logg.info(
         "    finished",
         time=start,
@@ -154,14 +195,15 @@ def paga(
             "    'paga/connectivities_tree', connectivities subtree (adata.uns)"
         ),
     )
-    return adata if copy else None
+    return res if key is True else None
 
 
 class PAGA:
-    def __init__(self, adata, groups, model="v1.2", neighbors_key=None):
+    def __init__(self, adata, groups, model="v1.2", use=None, neighbors_key=None):
         assert groups in adata.obs.columns
         self._adata = adata
-        self._neighbors = Neighbors(adata, neighbors_key=neighbors_key)
+        with own_deprecations():  # `paga` handles `neighbors_key`’s deprecation
+            self._neighbors = Neighbors(adata, use=use, neighbors_key=neighbors_key)
         self._model = model
         self._groups_key = groups
 
@@ -194,11 +236,10 @@ class PAGA:
         connectivities = inter_es.copy()
         expected_n_edges = inter_es.copy()
         inter_es = inter_es.tocoo()
-        for i, j, v in zip(inter_es.row, inter_es.col, inter_es.data):
+        for i, j, v in zip(inter_es.row, inter_es.col, inter_es.data, strict=True):
             expected_random_null = (es[i] * ns[j] + es[j] * ns[i]) / (n - 1)
             scaled_value = v / expected_random_null if expected_random_null != 0 else 1
-            if scaled_value > 1:
-                scaled_value = 1
+            scaled_value = min(scaled_value, 1)
             connectivities[i, j] = scaled_value
             expected_n_edges[i, j] = expected_random_null
         # set attributes
@@ -213,7 +254,7 @@ class PAGA:
 
         ones = self._neighbors.connectivities.copy()
         ones.data = np.ones(len(ones.data))
-        g = _utils.get_igraph_from_adjacency(ones)
+        g = _utils.get_igraph_from_adjacency(ones, directed=False)
         vc = igraph.VertexClustering(
             g, membership=self._adata.obs[self._groups_key].cat.codes.values
         )
@@ -223,7 +264,7 @@ class PAGA:
         connectivities = inter_es.copy()
         inter_es = inter_es.tocoo()
         n_neighbors_sq = self._neighbors.n_neighbors**2
-        for i, j, v in zip(inter_es.row, inter_es.col, inter_es.data):
+        for i, j, v in zip(inter_es.row, inter_es.col, inter_es.data, strict=True):
             # have n_neighbors**2 inside sqrt for backwards compat
             geom_mean_approx_knn = np.sqrt(n_neighbors_sq * ns[i] * ns[j])
             scaled_value = v / geom_mean_approx_knn if geom_mean_approx_knn != 0 else 1
@@ -286,8 +327,8 @@ class PAGA:
             raise ValueError(msg)
         # restore this at some point
         # if 'expected_n_edges_random' not in self._adata.uns['paga']:
-        #     raise ValueError(
-        #         'Before running PAGA with `use_rna_velocity=True`, run it with `False`.')
+        #     msg = 'Before running PAGA with `use_rna_velocity=True`, run it with `False`.'
+        #     raise ValueError(msg)
         import igraph
 
         g = _utils.get_igraph_from_adjacency(
@@ -306,7 +347,9 @@ class PAGA:
         total_n = self._neighbors.n_neighbors * np.array(vc.sizes())
         # total_n_sum = sum(total_n)
         # expected_n_edges_random = self._adata.uns['paga']['expected_n_edges_random']
-        for i, j, v in zip(transitions.row, transitions.col, transitions.data):
+        for i, j, v in zip(
+            transitions.row, transitions.col, transitions.data, strict=True
+        ):
             # if expected_n_edges_random[i, j] != 0:
             #     # factor 0.5 because of asymmetry
             #     reference = 0.5 * expected_n_edges_random[i, j]
@@ -320,73 +363,8 @@ class PAGA:
         # entry ij means transition from j to i
         self.transitions_confidence = transitions_conf.T
 
-    def compute_transitions_old(self):
-        import igraph
 
-        g = _utils.get_igraph_from_adjacency(
-            self._adata.uns["velocyto_transitions"],
-            directed=True,
-        )
-        vc = igraph.VertexClustering(
-            g, membership=self._adata.obs[self._groups_key].cat.codes.values
-        )
-        # this stores all single-cell edges in the cluster graph
-        cg_full = vc.cluster_graph(combine_edges=False)
-        # this is the boolean version that simply counts edges in the clustered graph
-        g_bool = _utils.get_igraph_from_adjacency(
-            self._adata.uns["velocyto_transitions"].astype("bool"),
-            directed=True,
-        )
-        vc_bool = igraph.VertexClustering(
-            g_bool, membership=self._adata.obs[self._groups_key].cat.codes.values
-        )
-        cg_bool = vc_bool.cluster_graph(combine_edges="sum")  # collapsed version
-        transitions = cg_bool.get_adjacency_sparse(attribute="weight")
-        total_n = self._neighbors.n_neighbors * np.array(vc_bool.sizes())
-        transitions_ttest = transitions.copy()
-        transitions_confidence = transitions.copy()
-        from scipy.stats import ttest_1samp
-
-        for i in range(transitions.shape[0]):
-            neighbors = transitions[i].nonzero()[1]
-            for j in neighbors:
-                forward = cg_full.es.select(_source=i, _target=j)["weight"]
-                backward = cg_full.es.select(_source=j, _target=i)["weight"]
-                # backward direction: add minus sign
-                values = np.array(list(forward) + list(-np.array(backward)))
-                # require some minimal number of observations
-                if len(values) < 5:
-                    transitions_ttest[i, j] = 0
-                    transitions_ttest[j, i] = 0
-                    transitions_confidence[i, j] = 0
-                    transitions_confidence[j, i] = 0
-                    continue
-                t, prob = ttest_1samp(values, 0.0)
-                if t > 0:
-                    # number of outgoing edges greater than number of ingoing edges
-                    # i.e., transition from i to j
-                    transitions_ttest[i, j] = -np.log10(max(prob, 1e-10))
-                    transitions_ttest[j, i] = 0
-                else:
-                    transitions_ttest[j, i] = -np.log10(max(prob, 1e-10))
-                    transitions_ttest[i, j] = 0
-                # geom_mean
-                geom_mean = np.sqrt(total_n[i] * total_n[j])
-                diff = (len(forward) - len(backward)) / geom_mean
-                if diff > 0:
-                    transitions_confidence[i, j] = diff
-                    transitions_confidence[j, i] = 0
-                else:
-                    transitions_confidence[j, i] = -diff
-                    transitions_confidence[i, j] = 0
-        transitions_ttest.eliminate_zeros()
-        transitions_confidence.eliminate_zeros()
-        # transpose in order to match convention of stochastic matrices
-        # entry ij means transition from j to i
-        self.transitions_ttest = transitions_ttest.T
-        self.transitions_confidence = transitions_confidence.T
-
-
+@deprecated(Deprecation("1.13.0"))
 def paga_degrees(adata: AnnData) -> list[int]:
     """Compute the degree of each node in the abstracted graph.
 
@@ -407,6 +385,7 @@ def paga_degrees(adata: AnnData) -> list[int]:
     return degrees
 
 
+@deprecated(Deprecation("1.13.0"))
 def paga_expression_entropies(adata: AnnData) -> list[float]:
     """Compute the median expression entropy for each node-group.
 
@@ -422,13 +401,13 @@ def paga_expression_entropies(adata: AnnData) -> list[float]:
     """
     from scipy.stats import entropy
 
-    groups_order, groups_masks = _utils.select_groups(
+    _groups_order, groups_masks = _utils.select_groups(
         adata, key=adata.uns["paga"]["groups"]
     )
     entropies = []
     for mask in groups_masks:
-        X_mask = adata.X[mask].todense()
-        x_median = np.nanmedian(X_mask, axis=1, overwrite_input=True)
+        x_mask = adata.X[mask].todense()
+        x_median = np.nanmedian(x_mask, axis=1, overwrite_input=True)
         x_probs = (x_median - np.nanmin(x_median)) / (
             np.nanmax(x_median) - np.nanmin(x_median)
         )
@@ -443,6 +422,7 @@ class PAGAComparePathsResult(NamedTuple):
     n_paths: int
 
 
+@deprecated(Deprecation("1.13.0"))
 def paga_compare_paths(
     adata1: AnnData,
     adata2: AnnData,
@@ -520,14 +500,8 @@ def paga_compare_paths(
             f"compare shortest paths between leafs ({on1_g1}, {on2_g1}) "
             f"in graph1 and ({on1_g2}, {on2_g2}) in graph2:"
         )
-        try:
-            path1 = [str(x) for x in nx.shortest_path(g1, int(r), int(s))]
-        except nx.NetworkXNoPath:
-            path1 = None
-        try:
-            path2 = [str(x) for x in nx.shortest_path(g2, int(r2), int(s2))]
-        except nx.NetworkXNoPath:
-            path2 = None
+        path1 = _shortest_path(g1, r, s)
+        path2 = _shortest_path(g2, r2, s2)
         if path1 is None and path2 is None:
             # consistent behavior
             n_paths += 1
@@ -541,79 +515,116 @@ def paga_compare_paths(
             n_paths += 1
             n_steps += 1
             continue
-        if len(path1) >= len(path2):
-            path_mapped = [asso_groups1[l] for l in path1]
-            path_compare = path2
-            path_compare_id = 2
-            path_compare_orig_names = [
-                [orig_names2[int(s)] for s in l] for l in path_compare
-            ]
-            path_mapped_orig_names = [
-                [orig_names2[int(s)] for s in l] for l in path_mapped
-            ]
-        else:
-            path_mapped = [asso_groups2[l] for l in path2]
-            path_compare = path1
-            path_compare_id = 1
-            path_compare_orig_names = [
-                [orig_names1[int(s)] for s in l] for l in path_compare
-            ]
-            path_mapped_orig_names = [
-                [orig_names1[int(s)] for s in l] for l in path_mapped
-            ]
-        n_agreeing_steps_path = 0
-        ip_progress = 0
-        for il, l in enumerate(path_compare[:-1]):
-            for ip, p in enumerate(path_mapped):
-                if (
-                    ip < ip_progress
-                    or l not in p
-                    or not (
-                        ip + 1 < len(path_mapped)
-                        and path_compare[il + 1] in path_mapped[ip + 1]
-                    )
-                ):
-                    continue
-                # make sure that a step backward leads us to the same value of l
-                # in case we "jumped"
-                logg.debug(
-                    f"found matching step ({l} -> {path_compare_orig_names[il + 1]}) "
-                    f"at position {il} in path{path_compare_id} and position {ip} in path_mapped"
-                )
-                consistent_history = True
-                for iip in range(ip, ip_progress, -1):
-                    if l not in path_mapped[iip - 1]:
-                        consistent_history = False
-                if consistent_history:
-                    # here, we take one step further back (ip_progress - 1); it's implied that this
-                    # was ok in the previous step
-                    poss = list(range(ip - 1, ip_progress - 2, -1))
-                    logg.debug(
-                        f"    step(s) backward to position(s) {poss} "
-                        "in path_mapped are fine, too: valid step"
-                    )
-                    n_agreeing_steps_path += 1
-                    ip_progress = ip + 1
-                    break
-        n_steps_path = len(path_compare) - 1
+        n_agreeing_steps_path, n_steps_path = _compare_paths(
+            path1,
+            path2,
+            asso_groups1=asso_groups1,
+            asso_groups2=asso_groups2,
+            orig_names1=orig_names1,
+            orig_names2=orig_names2,
+        )
         n_agreeing_steps += n_agreeing_steps_path
         n_steps += n_steps_path
         n_paths += 1
         if n_agreeing_steps_path == n_steps_path:
             n_agreeing_paths += 1
 
-        # only for the output, use original names
-        path1_orig_names = [orig_names1[int(s)] for s in path1]
-        path2_orig_names = [orig_names2[int(s)] for s in path2]
-        logg.debug(
-            f"      path1 = {path1_orig_names},\n"
-            f"path_mapped = {[list(p) for p in path_mapped_orig_names]},\n"
-            f"      path2 = {path2_orig_names},\n"
-            f"-> n_agreeing_steps = {n_agreeing_steps_path} / n_steps = {n_steps_path}.",
-        )
     return PAGAComparePathsResult(
         frac_steps=n_agreeing_steps / n_steps if n_steps > 0 else np.nan,
         n_steps=n_steps if n_steps > 0 else np.nan,
         frac_paths=n_agreeing_paths / n_paths if n_steps > 0 else np.nan,
         n_paths=n_paths if n_steps > 0 else np.nan,
     )
+
+
+def _shortest_path(g: nx.Graph, source: str, target: str) -> list[str] | None:
+    import networkx as nx
+
+    try:
+        return [str(x) for x in nx.shortest_path(g, int(source), int(target))]
+    except nx.NetworkXNoPath:
+        return None
+
+
+def _compare_paths(
+    path1: list[str],
+    path2: list[str],
+    *,
+    asso_groups1: Mapping[str, Sequence[str]],
+    asso_groups2: Mapping[str, Sequence[str]],
+    orig_names1: pd.Index,
+    orig_names2: pd.Index,
+) -> tuple[int, int]:
+    """Compare two paths, returning the number of agreeing and total steps."""
+    # map the longer path onto the other graph and compare it to the shorter one
+    if len(path1) >= len(path2):
+        path_mapped = [asso_groups1[l] for l in path1]
+        path_compare, path_compare_id, orig_names = path2, 2, orig_names2
+    else:
+        path_mapped = [asso_groups2[l] for l in path2]
+        path_compare, path_compare_id, orig_names = path1, 1, orig_names1
+    path_compare_orig_names = [[orig_names[int(s)] for s in l] for l in path_compare]
+    path_mapped_orig_names = [[orig_names[int(s)] for s in l] for l in path_mapped]
+    n_agreeing_steps_path = _count_agreeing_steps(
+        path_compare,
+        path_mapped,
+        path_compare_orig_names=path_compare_orig_names,
+        path_compare_id=path_compare_id,
+    )
+    n_steps_path = len(path_compare) - 1
+
+    # only for the output, use original names
+    path1_orig_names = [orig_names1[int(s)] for s in path1]
+    path2_orig_names = [orig_names2[int(s)] for s in path2]
+    logg.debug(
+        f"      path1 = {path1_orig_names},\n"
+        f"path_mapped = {[list(p) for p in path_mapped_orig_names]},\n"
+        f"      path2 = {path2_orig_names},\n"
+        f"-> n_agreeing_steps = {n_agreeing_steps_path} / n_steps = {n_steps_path}.",
+    )
+    return n_agreeing_steps_path, n_steps_path
+
+
+def _count_agreeing_steps(
+    path_compare: list[str],
+    path_mapped: list,
+    *,
+    path_compare_orig_names: list[list],
+    path_compare_id: int,
+) -> int:
+    """Count steps in `path_compare` that are consistent with `path_mapped`."""
+    n_agreeing_steps_path = 0
+    ip_progress = 0
+    for il, l in enumerate(path_compare[:-1]):
+        for ip, p in enumerate(path_mapped):
+            if (
+                ip < ip_progress
+                or l not in p
+                or not (
+                    ip + 1 < len(path_mapped)
+                    and path_compare[il + 1] in path_mapped[ip + 1]
+                )
+            ):
+                continue
+            # make sure that a step backward leads us to the same value of l
+            # in case we "jumped"
+            logg.debug(
+                f"found matching step ({l} -> {path_compare_orig_names[il + 1]}) "
+                f"at position {il} in path{path_compare_id} and position {ip} in path_mapped"
+            )
+            consistent_history = True
+            for iip in range(ip, ip_progress, -1):
+                if l not in path_mapped[iip - 1]:
+                    consistent_history = False
+            if consistent_history:
+                # here, we take one step further back (ip_progress - 1); it's implied that this
+                # was ok in the previous step
+                poss = list(range(ip - 1, ip_progress - 2, -1))
+                logg.debug(
+                    f"    step(s) backward to position(s) {poss} "
+                    "in path_mapped are fine, too: valid step"
+                )
+                n_agreeing_steps_path += 1
+                ip_progress = ip + 1
+                break
+    return n_agreeing_steps_path

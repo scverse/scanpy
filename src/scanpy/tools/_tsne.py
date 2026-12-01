@@ -1,49 +1,69 @@
 from __future__ import annotations
 
-import warnings
 from typing import TYPE_CHECKING
 
-from packaging.version import Version
+from scverse_misc import Deprecation, deprecated_arg
 
 from .. import logging as logg
-from .._compat import old_positionals
-from .._settings import settings
+from .._compat import warn
+from .._docs import DEPR_KEY_ADDED, doc_out_key, doc_rng
+from .._keys import _embedding_keys
+from .._settings import Default, settings
 from .._utils import _doc_params, raise_not_implemented_error_if_backed_type
+from .._utils.random import _accepts_legacy_random_state, _legacy_random_state
+from ..get._out import _out_key, deprecated_copy
+from ..get._uns import _use_to_uns
+from ..get._use import _resolve_obs
 from ..neighbors._doc import doc_n_pcs, doc_use_rep
-from ._utils import _choose_representation
+from ._utils import _choose_representation_compat
 
 if TYPE_CHECKING:
+    import numpy as np
     from anndata import AnnData
+    from anndata.acc import MultiAcc
 
-    from .._compat import _LegacyRandom
+    from .._utils.random import RNGLike, SeedLike
+    from ..get._types import RepAcc
 
 
-@old_positionals(
-    "use_rep",
-    "perplexity",
-    "early_exaggeration",
-    "learning_rate",
-    "random_state",
-    "use_fast_tsne",
-    "n_jobs",
-    "copy",
+@_accepts_legacy_random_state(0)
+@_doc_params(
+    doc_n_pcs=doc_n_pcs,
+    use_rep=doc_use_rep,
+    rng=doc_rng,
+    out=doc_out_key(
+        "the embedding",
+        example="A.obsm['tsne']",
+        key_added="`key_added='k'` is `out=A.obsm['k']`.",
+        default=(
+            "`.obsm['X_tsne']` and `.uns['tsne']` "
+            "(`.obsm['tsne']` if :attr:`scanpy.settings.preset` is "
+            ":attr:`~scanpy.Preset.ScanpyV2Preview`)"
+        ),
+    ),
 )
-@_doc_params(doc_n_pcs=doc_n_pcs, use_rep=doc_use_rep)
-def tsne(
+@deprecated_arg("use_rep", Deprecation("1.13.0", "Use `use` instead."))
+@deprecated_arg("key_added", DEPR_KEY_ADDED)
+@deprecated_copy
+def tsne(  # noqa: PLR0913
     adata: AnnData,
     n_pcs: int | None = None,
     *,
-    use_rep: str | None = None,
+    n_components: int = 2,
+    use: RepAcc | str | None = None,
     perplexity: float = 30,
     metric: str = "euclidean",
     early_exaggeration: float = 12,
     learning_rate: float = 1000,
-    random_state: _LegacyRandom = 0,
+    rng: SeedLike | RNGLike | None = None,
     use_fast_tsne: bool = False,
     n_jobs: int | None = None,
+    out: MultiAcc | str | bool = False,
+    # deprecated
     key_added: str | None = None,
     copy: bool = False,
-) -> AnnData | None:
+    use_rep: str | None = None,
+) -> AnnData | np.ndarray | None:
     r"""t-SNE :cite:p:`vanDerMaaten2008,Amir2013,Pedregosa2011`.
 
     t-distributed stochastic neighborhood embedding (tSNE, :cite:t:`vanDerMaaten2008`) was
@@ -54,12 +74,16 @@ def tsne(
 
     .. _multicore-tsne: https://github.com/DmitryUlyanov/Multicore-TSNE
 
+    .. array-support:: tl.tsne
+
     Parameters
     ----------
     adata
         Annotated data matrix.
     {doc_n_pcs}
     {use_rep}
+    n_components
+        The number of dimensions of the embedding.
     perplexity
         The perplexity is related to the number of nearest neighbors that
         is used in other manifold learning algorithms. Larger datasets
@@ -82,86 +106,64 @@ def tsne(
         optimization, the early exaggeration factor or the learning rate
         might be too high. If the cost function gets stuck in a bad local
         minimum increasing the learning rate helps sometimes.
-    random_state
-        Change this to use different intial states for the optimization.
-        If `None`, the initial state is not reproducible.
+    {rng}
     n_jobs
         Number of jobs for parallel computation.
-        `None` means using :attr:`scanpy._settings.ScanpyConfig.n_jobs`.
-    key_added
-        If not specified, the embedding is stored as
-        :attr:`~anndata.AnnData.obsm`\ `['X_tsne']` and the the parameters in
-        :attr:`~anndata.AnnData.uns`\ `['tsne']`.
-        If specified, the embedding is stored as
-        :attr:`~anndata.AnnData.obsm`\ ``[key_added]`` and the the parameters in
-        :attr:`~anndata.AnnData.uns`\ ``[key_added]``.
+        `None` means using :attr:`scanpy.settings.n_jobs`.
+    {out}
     copy
         Return a copy instead of writing to `adata`.
 
     Returns
     -------
-    Returns `None` if `copy=False`, else returns an `AnnData` object. Sets the following fields:
+    Returns the embedding if `out=True`, else `None`.
+    By default sets the following fields (see `out` for others):
 
-    `adata.obsm['X_tsne' | key_added]` : :class:`numpy.ndarray` (dtype `float`)
+    `adata.obsm['X_tsne']` : :class:`numpy.ndarray` (dtype `float`)
         tSNE coordinates of data.
-    `adata.uns['tsne' | key_added]` : :class:`dict`
+    `adata.uns['tsne']` : :class:`dict`
         tSNE parameters.
 
     """
-    import sklearn
-
     start = logg.info("computing tSNE")
-    adata = adata.copy() if copy else adata
-    X = _choose_representation(adata, use_rep=use_rep, n_pcs=n_pcs)
-    raise_not_implemented_error_if_backed_type(X, "tsne")
+    if use is not None:
+        use = _resolve_obs(use, rep=True)
+    key = _out_key(out, key_added, kind="obsm", default=Default())
+    x = _choose_representation_compat(adata, use=use, use_rep=use_rep, n_pcs=n_pcs)
+    raise_not_implemented_error_if_backed_type(x, "tsne")
     # params for sklearn
     n_jobs = settings.n_jobs if n_jobs is None else n_jobs
     params_sklearn = dict(
         perplexity=perplexity,
-        random_state=random_state,
+        random_state=_legacy_random_state(rng),
         verbose=settings.verbosity > 3,
         early_exaggeration=early_exaggeration,
         learning_rate=learning_rate,
         n_jobs=n_jobs,
         metric=metric,
+        n_components=n_components,
     )
-    if metric != "euclidean" and (Version(sklearn.__version__) < Version("1.3.0rc1")):
-        params_sklearn["square_distances"] = True
 
-    # Backwards compat handling: Remove in scanpy 1.9.0
-    if n_jobs != 1 and not use_fast_tsne:
-        warnings.warn(
-            UserWarning(
-                "In previous versions of scanpy, calling tsne with n_jobs > 1 would use "
-                "MulticoreTSNE. Now this uses the scikit-learn version of TSNE by default. "
-                "If you'd like the old behaviour (which is deprecated), pass "
-                "'use_fast_tsne=True'. Note, MulticoreTSNE is not actually faster anymore."
-            )
-        )
     if use_fast_tsne:
-        warnings.warn(
-            FutureWarning(
-                "Argument `use_fast_tsne` is deprecated, and support for MulticoreTSNE "
-                "will be dropped in a future version of scanpy."
-            )
+        msg = (
+            "Argument `use_fast_tsne` is deprecated, and support for MulticoreTSNE "
+            "will be dropped in a future version of scanpy."
         )
+        warn(msg, FutureWarning)
 
     # deal with different tSNE implementations
     if use_fast_tsne:
         try:
-            from MulticoreTSNE import MulticoreTSNE as TSNE
-
+            from MulticoreTSNE import MulticoreTSNE as TSNE  # noqa: N814
+        except ImportError:
+            use_fast_tsne = False
+            msg = "Could not import 'MulticoreTSNE'. Falling back to scikit-learn."
+            warn(msg, ImportWarning)
+        else:
             tsne = TSNE(**params_sklearn)
             logg.info("    using the 'MulticoreTSNE' package by Ulyanov (2017)")
             # need to transform to float64 for MulticoreTSNE...
-            X_tsne = tsne.fit_transform(X.astype("float64"))
-        except ImportError:
-            use_fast_tsne = False
-            warnings.warn(
-                UserWarning(
-                    "Could not import 'MulticoreTSNE'. Falling back to scikit-learn."
-                )
-            )
+            x_tsne = tsne.fit_transform(x.astype("float64"))
     if use_fast_tsne is False:  # In case MultiCore failed to import
         from sklearn.manifold import TSNE
 
@@ -169,7 +171,7 @@ def tsne(
         # of iterations for barnes-hut tSNE
         tsne = TSNE(**params_sklearn)
         logg.info("    using sklearn.manifold.TSNE")
-        X_tsne = tsne.fit_transform(X)
+        x_tsne = tsne.fit_transform(x)
 
     # update AnnData instance
     params = dict(
@@ -178,20 +180,26 @@ def tsne(
         learning_rate=learning_rate,
         n_jobs=n_jobs,
         metric=metric,
-        use_rep=use_rep,
+        **_use_to_uns(use, use_rep, rep=True),
+        n_components=n_components,
     )
-    key_uns, key_obsm = ("tsne", "X_tsne") if key_added is None else [key_added] * 2
-    adata.obsm[key_obsm] = X_tsne  # annotate samples with tSNE coordinates
-    adata.uns[key_uns] = dict(params={k: v for k, v in params.items() if v is not None})
+    if key is True:
+        logg.info("    finished", time=start)
+        return x_tsne
+    keys = _embedding_keys("tsne", key)
+    adata.obsm[keys.obsm] = x_tsne  # annotate samples with tSNE coordinates
+    adata.uns[keys.uns] = dict(
+        params={k: v for k, v in params.items() if v is not None}
+    )
 
     logg.info(
         "    finished",
         time=start,
         deep=(
             f"added\n"
-            f"    {key_obsm!r}, tSNE coordinates (adata.obsm)\n"
-            f"    {key_uns!r}, tSNE parameters (adata.uns)"
+            f"    {keys.obsm!r}, tSNE coordinates (adata.obsm)\n"
+            f"    {keys.uns!r}, tSNE parameters (adata.uns)"
         ),
     )
 
-    return adata if copy else None
+    return None
