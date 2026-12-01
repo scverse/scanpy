@@ -282,7 +282,7 @@ def _igraph_layout_coords(
     g = _sc_utils.get_igraph_from_adjacency(adjacency_solid, directed=False)
     with ctx:
         if "rt" in layout:
-            g_tree = _sc_utils.get_igraph_from_adjacency(adj_tree)
+            g_tree = _sc_utils.get_igraph_from_adjacency(adj_tree, directed=False)
             return g_tree.layout(
                 layout, root=root if isinstance(root, list) else [root]
             ).coords
@@ -387,7 +387,7 @@ def paga(  # noqa: PLR0913
     layout: _Layout | None = None,
     layout_kwds: Mapping[str, Any] = frozendict({}),
     init_pos: np.ndarray | None = None,
-    root: int | str | Sequence[int] | None = 0,
+    root: int | str | Sequence[int | str] | None = 0,
     labels: str | Sequence[str] | Mapping[str, str] | None = None,
     single_component: bool = False,
     solid_edges: str = "connectivities",
@@ -594,7 +594,7 @@ def paga(  # noqa: PLR0913
         frameon = mpl_settings.FRAMEON
 
     colorbars = _paga_colorbars(adata, colors, colorbar=colorbar)
-    root = _resolve_root(root, labels)
+    root = _resolve_root(root, [_node_labels(adata, ls) for ls in labels])
 
     # define the adjacency matrices
     threshold = 0.01 if threshold is None else threshold  # default threshold
@@ -744,15 +744,36 @@ def _paga_colorbars(adata: AnnData, colors, *, colorbar) -> list[bool]:
     ]
 
 
-def _resolve_root(root: int | str | Sequence[int] | None, labels):
-    if isinstance(root, str):
-        if root not in labels:
-            msg = f"If `root` is a string, it needs to be one of {labels} not {root!r}."
-            raise ValueError(msg)
-        root = list(labels).index(root)
-    if isinstance(root, Sequence) and root[0] in labels:
-        root = [list(labels).index(r) for r in root]
-    return root
+def _node_labels(adata: AnnData, labels: str | Sequence[str] | None) -> Sequence[str]:
+    groups_key = adata.uns["paga"]["groups"]
+    if labels is not None and isinstance(labels, str) and labels != groups_key:
+        msg = (
+            "Provide a list of group labels for the PAGA groups "
+            f"{groups_key}, not {labels}."
+        )
+        raise ValueError(msg)
+    if labels is None or isinstance(labels, str):
+        return adata.obs[groups_key].cat.categories
+    return labels
+
+
+def _resolve_root(
+    root: int | str | Sequence[int | str] | None, labels: Sequence[Sequence[str]]
+) -> int | list[int] | None:
+    """Turn string root(s) into node indices, looking them up in each panel’s labels."""
+
+    def index(r: int | str) -> int:
+        if not isinstance(r, str):
+            return r
+        for ls in labels:
+            if r in ls:
+                return list(ls).index(r)
+        msg = f"If `root` is a string, it needs to be one of {labels} not {r!r}."
+        raise ValueError(msg)
+
+    if root is None or isinstance(root, int | str):
+        return None if root is None else index(root)
+    return [index(r) for r in root]
 
 
 def _thresholded_adjacency(adata: AnnData, key: str, threshold: float):
@@ -871,7 +892,7 @@ class _PagaGraph:
         import networkx as nx
 
         self.groups_key = self.adata.uns["paga"]["groups"]
-        self.node_labels = self._resolve_node_labels()
+        self.node_labels = _node_labels(self.adata, self.labels)
         if (
             self.colors is None or self.colors == self.groups_key
         ) and self.groups_key is not None:
@@ -897,21 +918,6 @@ class _PagaGraph:
         if isinstance(self.colors[0], Mapping):
             return self._draw_pie_nodes()
         return self._draw_scatter_nodes()
-
-    def _resolve_node_labels(self):
-        if (
-            self.labels is not None
-            and isinstance(self.labels, str)
-            and self.labels != self.groups_key
-        ):
-            msg = (
-                "Provide a list of group labels for the PAGA groups "
-                f"{self.groups_key}, not {self.labels}."
-            )
-            raise ValueError(msg)
-        if self.labels is None:
-            return self.adata.obs[self.groups_key].cat.categories
-        return self.labels
 
     def _resolve_colors(self):
         """Convert the color specification into one color or value per node."""
