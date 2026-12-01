@@ -25,6 +25,7 @@ from ._anndata import (
     _plot_var_groups_brackets,
     _prepare_dataframe,
     _reorder_categories_after_dendrogram,
+    _var_groups_right_width,
 )
 from ._utils import check_colornorm, make_grid_spec
 
@@ -859,13 +860,22 @@ class BasePlot:
             # if the number of categories is small use
             # a larger height, otherwise the legends do not fit
             self.height = max([self.min_figure_height, height])
-            self.width = mainplot_width + self.legends_width
+            self.width = mainplot_width + self.legends_width + self._var_groups_width
         else:
             self.min_figure_height = self.height
             mainplot_height = self.height
 
-            mainplot_width = self.width - (self.legends_width + self.group_extra_size)
+            mainplot_width = self.width - (
+                self.legends_width + self.group_extra_size + self._var_groups_width
+            )
         return mainplot_height, mainplot_width
+
+    @property
+    def _var_groups_width(self) -> float:
+        """Width (in inches) of the var group brackets right of the main plot (if swapped)."""
+        if not (self.var_groups and self.are_axes_swapped):
+            return 0
+        return _var_groups_right_width(self.var_groups, self.var_group_rotation)
 
     def _make_figure_grid(self, mainplot_width: float) -> gridspec.GridSpecBase:
         """Create `self.fig` with a layout of 1 rows x 2 columns.
@@ -878,7 +888,10 @@ class BasePlot:
             nrows=1,
             ncols=2,
             wspace=legends_width_spacer,
-            width_ratios=[mainplot_width + self.group_extra_size, self.legends_width],
+            width_ratios=[
+                mainplot_width + self.group_extra_size + self._var_groups_width,
+                self.legends_width,
+            ],
         )
         return gs
 
@@ -924,7 +937,7 @@ class BasePlot:
 
         else:
             height_ratios = [spacer_height, self.group_extra_size, mainplot_height]
-            width_ratios = [mainplot_width, var_groups_height]
+            width_ratios = [mainplot_width, self._var_groups_width]
 
         return gridspec.GridSpecFromSubplotSpec(
             nrows=3,
@@ -965,7 +978,6 @@ class BasePlot:
                 left_adjustment=0.2,
                 right_adjustment=0.7,
                 orientation=var_orientation,
-                wide=True,
             )
         return ax_dict
 
