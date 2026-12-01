@@ -1,12 +1,22 @@
+# https://docs.readthedocs.io/page/config-file/v2.html
 version: 2
 build:
-  image: latest
-sphinx:
-  configuration: docs/conf.py
-python:
-  version: 3.8
-  install:
-  - method: pip
-    path: .
-    extra_requirements:
-    - doc
+  os: ubuntu-26.04
+  tools:
+    python: "3.14"
+  jobs:
+    post_checkout:
+      # unshallow so version can be derived from tag
+      - git fetch --unshallow || true
+    create_environment:
+      - asdf plugin add uv
+      - asdf install uv latest
+      - asdf global uv latest
+    pre_build:
+      # run towncrier to preview the next version’s release notes
+      - ( find docs/release-notes -regex '[^.]+[.][^.]+.md' | grep -q . ) && uvx hatch run towncrier build --keep || true
+    build:
+      html:
+        - uvx hatch -v env create docs
+        - uvx hatch run docs:build -T
+        - mv docs/_build $READTHEDOCS_OUTPUT
