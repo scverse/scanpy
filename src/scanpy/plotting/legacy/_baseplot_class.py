@@ -341,7 +341,9 @@ class BasePlot:
             values = (result.astype(np.float64) if is_table else result).to_numpy()
         else:
             with np.errstate(divide="ignore", invalid="ignore"):
-                values = _aggregate(data, by=self._groupby_obs, func=func)[func]
+                values = _aggregate(
+                    data, by=self._groupby_obs, func=func, keep_sparse=False
+                )[func]
         if isinstance(values, DaskArray):
             values = values.compute()
         frame = pd.DataFrame(
