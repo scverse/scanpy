@@ -1125,6 +1125,7 @@ class _ViolinPlot:
         import seaborn as sns  # Slow import, only import if called
 
         y = self.ys[0]
+        self.kwds.setdefault("inner")
         g: sns.axisgrid.FacetGrid = sns.catplot(
             y=y,
             data=self.obs_tidy,
@@ -1135,7 +1136,6 @@ class _ViolinPlot:
             col_wrap=self.ncols,
             sharey=False,
             cut=0,
-            inner=None,
             **self.kwds,
         )
 
