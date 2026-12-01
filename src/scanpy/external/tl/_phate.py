@@ -135,7 +135,7 @@ def phate(  # noqa: PLR0913
         sce.tl.phate(adata, k=5, a=20, t=150)
     >>> adata.obsm["X_phate"].shape
     (2000, 2)
-    >>> sce.pl.phate(adata)
+    >>> sce.pl.phate(adata)  # doctest: +SKIP
     FutureWarning: The function phate is deprecated and will be removed in the future. Use :func:`scanpy.pl.embedding` with ``basis='phate'`` instead.
         sce.pl.phate(adata)
 

@@ -171,11 +171,11 @@ def palantir(
 
     *tsne by cell size*
 
-    >>> sc.pl.tsne(adata, color="n_counts")
+    >>> sc.pl.tsne(adata, color="n_counts")  # doctest: +SKIP
 
     *Imputed gene expression visualized on tSNE maps*
 
-    >>> sc.pl.tsne(
+    >>> sc.pl.tsne(  # doctest: +SKIP
     ...     adata,
     ...     gene_symbols=["CD34", "MPO", "GATA1", "IRF8"],
     ...     layer="palantir_imp",

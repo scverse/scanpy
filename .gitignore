@@ -14,8 +14,6 @@
 /*cache/
 /test-data/
 /tests/test*.h5ad
-/tests/**/*actual.png
-/tests/**/*failed-diff.png
 
 # Environment management
 /Pipfile
