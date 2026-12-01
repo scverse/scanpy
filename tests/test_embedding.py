@@ -281,8 +281,10 @@ def test_umap_v2_graph_without_distances() -> None:
     """With `ScanpyV2Preview`, a graph that has no kNN distances is laid out as it is."""
     adata = pbmc68k_reduced()
     adata.obsp["other"] = adata.obsp["connectivities"]
+    # umap-learn ≥0.6 needs data to orient the layout of a graph without settings
+    kw = dict(rep="obsm.X_pca", rng=0, out=True)
     with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
-        other = sc.tl.umap(adata, use="obsp.other", rng=0, out=True)
+        other = sc.tl.umap(adata, use="obsp.other", **kw)
         del adata.obsp["distances"]
-        expected = sc.tl.umap(adata, rng=0, out=True)
+        expected = sc.tl.umap(adata, **kw)
     assert_array_equal(other, expected)
