@@ -1073,22 +1073,11 @@ class BasePlot:
             height_ratios = [spacer_height, self.group_extra_size, mainplot_height]
             width_ratios = [mainplot_width, self._var_groups_width]
 
-        wspace_adj = (
-            self.wspace
-            if self.plot_group_extra is None and self.are_axes_swapped is False
-            else 0.05
-        )
-        hspace_adj = (
-            0.05
-            if self.plot_group_extra is not None and self.are_axes_swapped is True
-            else 0
-        )
-
         return gridspec.GridSpecFromSubplotSpec(
             nrows=3,
             ncols=2,
-            wspace=wspace_adj,
-            hspace=hspace_adj,
+            wspace=self.wspace,
+            hspace=0.0,
             subplot_spec=spec,
             width_ratios=width_ratios,
             height_ratios=height_ratios,
