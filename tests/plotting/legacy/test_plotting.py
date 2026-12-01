@@ -11,11 +11,13 @@ import numpy as np
 import pandas as pd
 import pytest
 import seaborn as sns
-from anndata import AnnData
+from anndata import AnnData, read_h5ad
 from matplotlib.testing.compare import compare_images
+from scipy import sparse
 
 import scanpy as sc
-from scanpy._compat import pkg_version
+from scanpy._compat import CSBase, DaskArray, pkg_version
+from scanpy.plotting.legacy._anndata import _prepare_dataframe
 from testing.scanpy._helpers.data import (
     krumsiek11,
     pbmc3k,
@@ -24,11 +26,12 @@ from testing.scanpy._helpers.data import (
 )
 from testing.scanpy._pytest import context
 from testing.scanpy._pytest.marks import needs
-from testing.scanpy._pytest.params import param_with
+from testing.scanpy._pytest.params import ARRAY_TYPES, param_with
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from contextlib import ExitStack
+    from pathlib import Path
     from typing import Any, Literal
 
     from matplotlib.axes import Axes
@@ -104,12 +107,13 @@ def test_heatmap(plot_cmp, params: dict[str, Any], key: str) -> None:
     plot_cmp(key)
 
 
+@needs.anndata_acc
 @needs.leidenalg
 def test_heatmap_var_as_dict(plot_cmp) -> None:
     pbmc = pbmc68k_reduced()
     sc.tl.leiden(
         pbmc,
-        key_added="clusters",
+        out="obs.clusters",
         resolution=0.5,
         flavor="igraph",
         n_iterations=2,
@@ -392,6 +396,172 @@ def test_dotplot_style_no_reset():
     assert plot.cmap == "winter"
     plot.style(color_on="square")
     assert plot.cmap == "winter", "style() should not reset unspecified parameters"
+
+
+# sparse-in-dask isn’t supported (it already failed before aggregation was used)
+VALID_ARRAY_TYPES = [
+    at for at in ARRAY_TYPES if not at.id.startswith("dask_array_sparse")
+]
+
+_VALUES = np.array(
+    [[0, 1, 3], [2, 0, 4], [0, 5, 0], [6, 0, 2], [1, 1, 1], [0, 0, 9]],
+    dtype=np.float32,
+)
+_NAN_VALUES = _VALUES.copy()
+_NAN_VALUES[[0, 2, 3], [0, 1, 1]] = np.nan
+
+
+def _grouped_adata(values: Any, groups: Any = tuple("aabbcc")) -> AnnData:
+    obs = pd.DataFrame(
+        {"group": pd.Categorical(groups), "score": [1.0, 2, 3, 4, 5, 7]},
+        index=pd.Index([f"c{i}" for i in range(6)], name="cell"),
+    )
+    var = pd.DataFrame({"symbol": ["S0", "S1", "S2"]}, index=["g0", "g1", "g2"])
+    return AnnData(values, obs=obs, var=var)
+
+
+@pytest.mark.parametrize("array_type", VALID_ARRAY_TYPES)
+@pytest.mark.parametrize(
+    ("values", "var_names", "groups", "keeps_type"),
+    [
+        (_VALUES, ["g2", "g0", "g1", "g0"], "aabbcc", True),
+        (_VALUES, ["g0", "g1"], ["a", "a", None, "b", "c", "c"], True),
+        (_VALUES, ["score", "g0"], "aabbcc", True),
+        (_VALUES, ["score"], "aabbcc", True),
+        (_NAN_VALUES, ["g0", "g1", "g2"], "aabbcc", False),
+    ],
+    ids=["genes", "ungrouped_cell", "obs_column", "obs_only", "nan"],
+)
+@pytest.mark.parametrize("cutoff", [-1, 0, 1.5])
+@pytest.mark.parametrize("mean_only_expressed", [False, True])
+def test_group_plots_match_dense_reference(
+    array_type: Callable,
+    values: np.ndarray,
+    var_names: list[str],
+    groups: Any,
+    cutoff: float,
+    *,
+    keeps_type: bool,
+    mean_only_expressed: bool,
+) -> None:
+    adata = _grouped_adata(values.copy(), list(groups))
+    _, tidy = _prepare_dataframe(adata, var_names, "group")
+    adata.X = array_type(adata.X)
+
+    dot = sc.pl.dotplot(
+        adata,
+        var_names,
+        "group",
+        expression_cutoff=cutoff,
+        mean_only_expressed=mean_only_expressed,
+        return_fig=True,
+    )
+    matrix = sc.pl.matrixplot(adata, var_names, "group", return_fig=True)
+
+    expressed = tidy > cutoff
+    by = dict(level=0, observed=True)
+    mean = tidy.groupby(**by).mean()
+    color = mean
+    if mean_only_expressed:
+        color = tidy.mask(~expressed).groupby(**by).mean().fillna(0)
+    np.testing.assert_allclose(dot.dot_size_df, expressed.groupby(**by).mean())
+    np.testing.assert_allclose(dot.dot_color_df, color)
+    np.testing.assert_allclose(matrix.values_df, mean)
+    assert dot.dot_color_df.columns.tolist() == var_names
+    assert dot._obs_tidy is None
+    if keeps_type:
+        for kind in (CSBase, DaskArray):
+            assert isinstance(dot._plot_data, kind) == isinstance(adata.X, kind)
+
+
+@pytest.mark.parametrize(
+    ("var_names", "groupby", "kwargs"),
+    [
+        (["g2", "g0"], "group", {"layer": "double"}),
+        (["g2", "g0"], "group", {"use_raw": True}),
+        (["S2", "S0"], "group", {"gene_symbols": "symbol"}),
+        (["g2", "g0"], "group", {"log": True}),
+        (["g2", "g0"], "score", {}),
+        (["g2", "g0"], ["cell", "group"], {}),
+        (["g2", "g0"], ["group", "cell"], {}),
+        (["score", "g0"], "group", {"layer": "double"}),
+        (["score", "g0"], "group", {"use_raw": True}),
+        (["S2", "score"], "group", {"gene_symbols": "symbol"}),
+        (["score", "g0"], "group", {"log": True}),
+    ],
+)
+def test_matrixplot_data_selection(
+    var_names: list[str], groupby: str | list[str], kwargs: dict[str, Any]
+) -> None:
+    adata = _grouped_adata(sparse.csr_matrix(_VALUES))  # noqa: TID251
+    adata.layers["double"] = adata.X * 2
+    adata.raw = adata.copy()
+    adata.X = adata.X * 3
+
+    categories, tidy = _prepare_dataframe(adata, var_names, groupby, **kwargs)
+    plot = sc.pl.matrixplot(adata, var_names, groupby, return_fig=True, **kwargs)
+
+    assert isinstance(plot._plot_data, CSBase)
+    assert list(plot.categories) == list(categories)
+    np.testing.assert_allclose(
+        plot.values_df, tidy.groupby(level=0, observed=False).mean()
+    )
+    pd.testing.assert_frame_equal(plot.obs_tidy, tidy, check_dtype=False)
+
+
+@pytest.mark.parametrize("fmt", [np.asarray, sparse.csr_matrix])  # noqa: TID251
+def test_backed_plot_respects_var_name_order(tmp_path: Path, fmt: Callable) -> None:
+    adata = _grouped_adata(fmt(_VALUES))
+    adata.write_h5ad(tmp_path / "backed.h5ad")
+    var_names = ["g2", "score", "g0", "g1"]
+
+    backed = read_h5ad(tmp_path / "backed.h5ad", backed="r")
+    try:
+        plot = sc.pl.matrixplot(backed, var_names, "group", return_fig=True)
+    finally:
+        backed.file.close()
+
+    expected = sc.pl.matrixplot(adata, var_names, "group", return_fig=True)
+    pd.testing.assert_frame_equal(plot.values_df, expected.values_df)
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "boolean"])
+@pytest.mark.parametrize("mean_only_expressed", [False, True])
+def test_dotplot_leaves_out_missing_values(
+    dtype: str, *, mean_only_expressed: bool
+) -> None:
+    adata = _grouped_adata(_VALUES.copy())
+    adata.obs["n"] = pd.array([1, None, 1, 1, 1, None], dtype=dtype)
+    plot = sc.pl.dotplot(
+        adata,
+        ["n", "g0"],
+        "group",
+        mean_only_expressed=mean_only_expressed,
+        return_fig=True,
+    )
+    np.testing.assert_allclose(plot.dot_size_df["n"], [1, 1, 1])
+    np.testing.assert_allclose(plot.dot_color_df["n"], [1, 1, 1])
+    plot.make_figure()
+
+
+def test_invalid_var_names_are_rejected() -> None:
+    adata = _grouped_adata(_VALUES.copy())
+    with pytest.raises(TypeError, match=r"'group' of adata\.obs is not numeric"):
+        sc.pl.matrixplot(adata, ["g0", "group"], "score", return_fig=True)
+    with pytest.raises(KeyError, match="Could not find key"):
+        sc.pl.matrixplot(adata, ["missing"], "group", return_fig=True)
+
+
+def test_unobserved_category_and_replaced_obs_tidy() -> None:
+    adata = _grouped_adata(sparse.csr_matrix(_VALUES))  # noqa: TID251
+    adata.obs["group"] = adata.obs["group"].cat.add_categories("d")
+    plot = sc.pl.dotplot(adata, adata.var_names, "group", return_fig=True)
+    assert plot.dot_color_df.loc["d"].isna().all()
+    plot.make_figure()
+
+    plot.obs_tidy = plot.obs_tidy.iloc[:3]
+    plot.add_totals()
+    assert plot.plot_group_extra["counts_df"].to_dict() == dict(a=2, b=1, c=0, d=0)
 
 
 def test_dotplot_add_totals(plot_cmp):
@@ -1490,8 +1660,8 @@ def test_scatter_embedding_add_outline_vmin_vmax_norm_ref(tmp_path, check_same_i
 def pbmc_68k_dpt_session() -> AnnData:
     adata = pbmc68k_reduced()
     sc.pp.neighbors(adata, n_neighbors=5, method="gauss", knn=False)
-    sc.tl.leiden(adata, resolution=0.5, key_added="leiden_0_5", flavor="leidenalg")
-    adata.uns["iroot"] = np.flatnonzero(adata.obs["leiden_0_5"] == "0")[0]
+    sc.tl.leiden(adata, resolution=0.5, flavor="leidenalg")
+    adata.uns["iroot"] = np.flatnonzero(adata.obs["leiden"] == "0")[0]
     sc.tl.diffmap(adata, n_comps=10)
     with warnings.catch_warnings():
         warnings.filterwarnings(
@@ -1762,10 +1932,27 @@ def test_groupby_index(plot_cmp):
     plot_cmp("dotplot_groupby_index")
 
 
-def test_groupby_list() -> None:
-    """Test category order when groupby is a list.
+def _mixed_with_nan(n: int) -> np.ndarray:
+    col = np.array(["control", 1] * (n // 2) + ["control"] * (n % 2), dtype=object)
+    col[:10] = np.nan
+    return col
 
-    See <https://github.com/scverse/scanpy/issues/1735>
+
+@pytest.mark.parametrize(
+    "make_other",
+    [
+        pytest.param(lambda a: a.obs["cell_type"], id="categorical"),
+        pytest.param(
+            lambda a: pd.Categorical(np.arange(a.n_obs) % 2 + 1), id="int_categorical"
+        ),
+        pytest.param(lambda a: np.where(np.arange(a.n_obs) % 2, 2.0, 0.5), id="float"),
+        pytest.param(lambda a: _mixed_with_nan(a.n_obs), id="mixed_with_nan"),
+    ],
+)
+def test_groupby_list(make_other: Callable[[AnnData], object]) -> None:
+    """Test category order when groupby is a list, incl. non-string and missing values.
+
+    See <https://github.com/scverse/scanpy/issues/1735> and #4384.
     """
     rng = np.random.default_rng()
     adata = krumsiek11()
@@ -1774,11 +1961,12 @@ def test_groupby_list() -> None:
     cats = adata.obs.cell_type.cat.categories.tolist()
     rng.shuffle(cats)
     adata.obs["rand_cat"] = pd.Categorical(cat_val, categories=cats)
+    adata.obs["other"] = make_other(adata)
 
     plot = sc.pl.dotplot(
         adata,
         ["Gata1", "Gata2"],
-        ["rand_cat", "cell_type"],
+        ["rand_cat", "other"],
         swap_axes=True,
         show=False,
         return_fig=True,
@@ -1786,13 +1974,15 @@ def test_groupby_list() -> None:
     plot.make_figure()
     ticks = [t.get_text() for t in plot.get_axes()["mainplot_ax"].get_xticklabels()]
 
-    # each group’s categories determine the tick order, unobserved pairs are dropped
-    observed = set(zip(adata.obs.rand_cat, adata.obs.cell_type, strict=True))
+    # each group’s categories determine the tick order,
+    # unobserved pairs and rows with missing values are dropped
+    other = adata.obs["other"]
+    observed = set(zip(adata.obs.rand_cat, other, strict=True))
     assert ticks == [
-        f"{rand}_{cell}"
+        f"{rand}_{o}"
         for rand in cats
-        for cell in adata.obs.cell_type.cat.categories
-        if (rand, cell) in observed
+        for o in other.astype("category").cat.categories
+        if (rand, o) in observed
     ]
 
 
@@ -1852,14 +2042,13 @@ def test_filter_rank_genes_groups_plots(tmp_path, plot, check_same_image):
 
     sc.tl.filter_rank_genes_groups(
         adata,
-        key_added="rank_genes_groups_filtered",
         min_in_group_fraction=0.25,
         min_fold_change=1,
         max_out_group_fraction=0.5,
     )
 
     conditions = "logfoldchanges >= 1 & pct_nz_group >= .25 & pct_nz_reference < .5"
-    df = sc.get.rank_genes_groups_df(adata, group=None, key="rank_genes_groups")
+    df = sc.get.rank_genes_groups_df(adata, group=None)
     df = df.query(conditions)[["group", "names"]]
 
     var_names = {
@@ -1888,7 +2077,12 @@ def test_filter_rank_genes_groups_plots(tmp_path, plot, check_same_image):
         pytest.param("scrublet", {}, id="scrublet"),
         pytest.param("scrublet_no_threshold", {}, id="scrublet_no_threshold"),
         pytest.param(
-            "scrublet_with_batches", dict(batch_key="batch"), id="scrublet_with_batches"
+            "scrublet_with_batches",
+            dict(batch_key="batch"),
+            marks=pytest.mark.filterwarnings(
+                "ignore:.*argument batch_key is deprecated:FutureWarning"
+            ),
+            id="scrublet_with_batches",
         ),
     ],
 )
@@ -1913,7 +2107,11 @@ def test_umap_mask_equal(tmp_path, check_same_image):
     mask_obs = pbmc.obs["louvain"].isin(["B cells", "NK cells"])
 
     ax = sc.pl.umap(pbmc, size=8.0, show=False)
-    sc.pl.umap(pbmc[mask_obs], size=8.0, color="LDHB", ax=ax, show=False)
+    fig = sc.pl.umap(
+        pbmc[mask_obs], size=8.0, color="LDHB", ax=ax, show=False, return_fig=True
+    )
+    # `return_fig` with a passed `ax` returns the figure containing it
+    assert fig is ax.get_figure()
     plt.savefig(p1 := tmp_path / "umap_mask_fig1.png")
     plt.close()
 

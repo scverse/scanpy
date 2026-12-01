@@ -6,14 +6,21 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
+import pandas as pd
 from matplotlib import colormaps, gridspec
 from matplotlib import pyplot as plt
+from pandas.api.types import is_extension_array_dtype, is_numeric_dtype
+from scipy import sparse
 
 from ... import logging as logg
-from ..._compat import set_module, warn
+from ..._compat import CSBase, DaskArray, set_module, warn
 from ..._settings import Default
+from ..._utils import check_use_raw, sanitize_anndata
+from ...get._aggregated import _aggregate
 from ._anndata import (
     VarGroups,
+    _groupby_categorical,
+    _obs_df_with_groupby,
     _plot_dendrogram,
     _plot_var_groups_brackets,
     _prepare_dataframe,
@@ -25,11 +32,11 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from typing import Literal, Self
 
-    import pandas as pd
     from anndata import AnnData
     from matplotlib.axes import Axes
     from matplotlib.colors import Colormap, Normalize
 
+    from ...get._aggregated import AggType
     from ._utils import ColorLike, _AxesSubplot
 
     type _VarNames = str | Sequence[str]
@@ -60,6 +67,109 @@ return_fig
     Returns :class:`DotPlot` object. Useful for fine-tuning
     the plot. Takes precedence over `show=False`.
 """
+
+
+def _contains_nan(data) -> bool:
+    values = data.data if isinstance(data, CSBase) else data
+    found = np.isnan(values).any()
+    return bool(found.compute() if isinstance(values, DaskArray) else found)
+
+
+def _add_obs_columns(matrix, obs: np.ndarray):
+    """Append `obs` columns to `matrix`, keeping it sparse or lazy."""
+    if isinstance(matrix, CSBase):
+        obs = sparse.csr_array(obs)  # noqa: TID251
+        return sparse.hstack([matrix, obs], format="csr")
+    if isinstance(matrix, DaskArray):
+        import dask.array as da
+
+        obs = da.from_array(obs, chunks=(matrix.chunks[0], -1))
+        return da.concatenate([matrix, obs], axis=1)
+    return np.hstack([matrix, obs])
+
+
+def _select_features(
+    adata: AnnData,
+    names: Sequence[str],
+    *,
+    use_raw: bool,
+    log: bool,
+    layer: str | None,
+    gene_symbols: str | None,
+):
+    """Select `names` from `var` and `obs`, or `None` if this needs a table."""
+    source = adata.raw if use_raw else adata
+    lookup = pd.Index(
+        source.var_names if gene_symbols is None else source.var[gene_symbols]
+    )
+    obs_keys = [name for name in names if name in adata.obs.columns]
+    features = [name for name in names if name not in obs_keys]
+    indices = lookup.get_indexer_for(features)
+    if (
+        len(indices) != len(features)
+        or (indices < 0).any()
+        or lookup.isin(obs_keys).any()
+    ):
+        return None
+    for key in obs_keys:
+        column = adata.obs[key]
+        if not is_numeric_dtype(column):
+            msg = f"Column {key!r} of adata.obs is not numeric, so it can’t be plotted."
+            raise TypeError(msg)
+        if is_extension_array_dtype(column) and column.hasnans:
+            return None  # pandas leaves `pd.NA` out of counts, unlike NaN
+    matrix = source.X if layer is None else adata.layers[layer]
+    if adata.isbacked:  # backed data can only be indexed in increasing order
+        order = np.argsort(indices)
+        matrix = matrix[:, indices[order]][:, np.argsort(order)]
+    else:
+        matrix = matrix[:, indices]
+    if not isinstance(matrix, CSBase | DaskArray):
+        matrix = np.asarray(matrix)
+    if obs_keys:
+        obs = adata.obs[obs_keys].to_numpy(np.float64, na_value=np.nan)
+        order = pd.Index([*features, *obs_keys]).get_indexer(names)
+        matrix = _add_obs_columns(matrix, obs)[:, order]
+    if isinstance(matrix, DaskArray):
+        matrix = matrix.rechunk({1: -1})  # aggregation needs one chunk of features
+    if log:
+        matrix = np.log1p(matrix)
+    if not _contains_nan(matrix):
+        return matrix
+    # only pandas skips NaN values, which needs the selected columns to be dense
+    return matrix.toarray() if isinstance(matrix, CSBase) else np.asarray(matrix)
+
+
+def _prepare_plot_data(
+    adata: AnnData,
+    var_names: Sequence[str],
+    groupby: str | Sequence[str] | None,
+    *,
+    use_raw: bool | None,
+    log: bool,
+    num_categories: int,
+    layer: str | None,
+    gene_symbols: str | None,
+):
+    """Select the plotting data, keeping it sparse or lazy where possible."""
+    sanitize_anndata(adata)
+    use_raw = check_use_raw(adata, use_raw, layer=layer)
+    names = list(dict.fromkeys(var_names))
+    # without `var_names`, this only reads `adata.obs`
+    obs, keys = _obs_df_with_groupby(
+        adata, [], groupby, layer=None, use_raw=False, gene_symbols=None
+    )
+    groups = _groupby_categorical(obs, keys, num_categories)
+
+    kwargs = dict(use_raw=use_raw, log=log, layer=layer, gene_symbols=gene_symbols)
+    data = _select_features(adata, names, **kwargs)
+    if data is None:  # also where invalid names raise their errors
+        _, data = _prepare_dataframe(
+            adata, names, groupby, num_categories=num_categories, **kwargs
+        )
+
+    categorical = pd.Categorical(groups)
+    return categorical.categories, categorical, groups.name, data, names
 
 
 @set_module("scanpy.pl")
@@ -126,7 +236,13 @@ class BasePlot:
         self.var_group_rotation = var_group_rotation
         self.width, self.height = figsize if figsize is not None else (None, None)
 
-        self.categories, self.obs_tidy = _prepare_dataframe(
+        (
+            self.categories,
+            self._groupby_obs,
+            self._groupby_name,
+            self._plot_data,
+            self._plot_var_names,
+        ) = _prepare_plot_data(
             adata,
             self.var_names,
             groupby,
@@ -136,6 +252,7 @@ class BasePlot:
             layer=layer,
             gene_symbols=gene_symbols,
         )
+        self._obs_tidy = None
         if len(self.categories) > self.MAX_NUM_CATEGORIES:
             msg = (
                 f"Over {self.MAX_NUM_CATEGORIES} categories found. "
@@ -143,17 +260,17 @@ class BasePlot:
             )
             warn(msg, UserWarning)
 
-        if categories_order is not None and (
-            set(self.obs_tidy.index.categories) != set(categories_order)
+        if categories_order is not None and set(self.categories) != set(
+            categories_order
         ):
             logg.error(
                 "Please check that the categories given by "
                 "the `order` parameter match the categories that "
                 "want to be reordered.\n\n"
                 "Mismatch: "
-                f"{set(self.obs_tidy.index.categories).difference(categories_order)}\n\n"
+                f"{set(self.categories).difference(categories_order)}\n\n"
                 f"Given order categories: {categories_order}\n\n"
-                f"{groupby} categories: {list(self.obs_tidy.index.categories)}\n"
+                f"{groupby} categories: {list(self.categories)}\n"
             )
             return
 
@@ -190,6 +307,51 @@ class BasePlot:
         self.fig = None
         self.ax_dict = None
         self.ax = ax
+
+    @property
+    def obs_tidy(self) -> pd.DataFrame:
+        """Cell-level plotting data, built only when needed."""
+        if self._obs_tidy is None:
+            data = self._plot_data
+            if isinstance(data, CSBase):
+                data = data.toarray()
+            elif isinstance(data, DaskArray):
+                data = data.compute()
+            frame = pd.DataFrame(data, columns=self._plot_var_names)
+            frame = frame.loc[:, self.var_names]
+            frame.index = pd.CategoricalIndex(
+                self._groupby_obs, name=self._groupby_name
+            )
+            self._obs_tidy = frame
+        return self._obs_tidy
+
+    @obs_tidy.setter
+    def obs_tidy(self, value: pd.DataFrame) -> None:
+        self._obs_tidy = value
+
+    def _aggregate(self, func: AggType, *, data=None) -> pd.DataFrame:
+        data = self._plot_data if data is None else data
+        is_table = isinstance(data, pd.DataFrame)
+        if is_table or (
+            func == "mean" and isinstance(data, np.ndarray) and np.isnan(data).any()
+        ):
+            # unlike `_aggregate`, pandas skips missing values
+            grouped = pd.DataFrame(data).groupby(self._groupby_obs, observed=False)
+            result = grouped.agg(func)
+            values = (result.astype(np.float64) if is_table else result).to_numpy()
+        else:
+            with np.errstate(divide="ignore", invalid="ignore"):
+                values = _aggregate(data, by=self._groupby_obs, func=func)[func]
+        if isinstance(values, DaskArray):
+            values = values.compute()
+        frame = pd.DataFrame(
+            values,
+            index=pd.CategoricalIndex(
+                self.categories, categories=self.categories, name=self._groupby_name
+            ),
+            columns=self._plot_var_names,
+        )
+        return frame.loc[:, self.var_names]
 
     def swap_axes(self, *, swap_axes: bool | None = True) -> Self:
         """Plot a transposed image.
@@ -374,7 +536,13 @@ class BasePlot:
 
         _sort = sort is not None
         _ascending = sort == "ascending"
-        counts_df = self.obs_tidy.index.value_counts(sort=_sort, ascending=_ascending)
+        # a user may have replaced `obs_tidy`
+        groups = (
+            pd.Series(self._groupby_obs)
+            if self._obs_tidy is None
+            else self._obs_tidy.index.to_series()
+        )
+        counts_df = groups.value_counts(sort=_sort, ascending=_ascending)
 
         if _sort:
             self.categories_order = counts_df.index
@@ -623,7 +791,7 @@ class BasePlot:
             self.vboundnorm.norm,
         )
 
-    def make_figure(self) -> None:  # noqa: PLR0912, PLR0915
+    def make_figure(self) -> None:
         r"""Render the image but does not call :func:`matplotlib.pyplot.show`.
 
         Useful when several plots are put together into one figure.
@@ -645,6 +813,34 @@ class BasePlot:
         >>> sc.pl.DotPlot(adata, markers, groupby='bulk_labels', ax=ax1).make_figure()
 
         """
+        mainplot_height, mainplot_width = self._init_figure_size()
+        gs = self._make_figure_grid(mainplot_width)
+        self._add_fig_title(gs[0, 0])
+        mainplot_gs = self._make_mainplot_grid(
+            gs[0, 0], mainplot_height, mainplot_width - self.group_extra_size
+        )
+        main_ax = self.fig.add_subplot(mainplot_gs[2, 0])
+        return_ax_dict = {
+            "mainplot_ax": main_ax,
+            **self._plot_group_extra_and_var_groups(mainplot_gs, main_ax),
+        }
+
+        # plot the mainplot
+        normalize = self._mainplot(main_ax)
+
+        # code from pandas.plot in add_totals adds
+        # minor ticks that need to be removed
+        main_ax.yaxis.set_tick_params(which="minor", left=False, right=False)
+        main_ax.xaxis.set_tick_params(which="minor", top=False, bottom=False, length=0)
+        main_ax.set_zorder(100)
+        if self.legends_width > 0:
+            legend_ax = self.fig.add_subplot(gs[0, 1])
+            self._plot_legend(legend_ax, return_ax_dict, normalize)
+
+        self.ax_dict = return_ax_dict
+
+    def _init_figure_size(self) -> tuple[float, float]:
+        """Set figure height and width if unset, and return main plot height and width."""
         category_height = self.DEFAULT_CATEGORY_HEIGHT
         category_width = self.DEFAULT_CATEGORY_WIDTH
 
@@ -667,13 +863,14 @@ class BasePlot:
             mainplot_height = self.height
 
             mainplot_width = self.width - (self.legends_width + self.group_extra_size)
+        return mainplot_height, mainplot_width
 
-        return_ax_dict = {}
-        # define a layout of 1 rows x 2 columns
-        #   first ax is for the main figure.
-        #   second ax is to plot legends
+    def _make_figure_grid(self, mainplot_width: float) -> gridspec.GridSpecBase:
+        """Create `self.fig` with a layout of 1 rows x 2 columns.
+
+        First ax is for the main figure, second ax is to plot legends.
+        """
         legends_width_spacer = 0.7 / self.width
-
         self.fig, gs = make_grid_spec(
             self.ax or (self.width, self.height),
             nrows=1,
@@ -681,7 +878,33 @@ class BasePlot:
             wspace=legends_width_spacer,
             width_ratios=[mainplot_width + self.group_extra_size, self.legends_width],
         )
+        return gs
 
+    def _add_fig_title(self, spec: gridspec.SubplotSpec) -> None:
+        if self.fig_title is None or self.fig_title.strip() == "":
+            return
+        # for the figure title use the ax that contains
+        # all the main graphical elements (main plot, dendrogram etc)
+        # otherwise the title may overlay with the figure.
+        # also, this puts the title centered on the main figure and not
+        # centered between the main figure and the legends
+        _ax = self.fig.add_subplot(spec)
+        _ax.axis("off")
+        _ax.set_title(self.fig_title)
+
+    def _make_mainplot_grid(
+        self, spec: gridspec.SubplotSpec, mainplot_height: float, mainplot_width: float
+    ) -> gridspec.GridSpecFromSubplotSpec:
+        """Divide the main plot area into three rows and two columns.
+
+        First row is an spacer that is adjusted in case the
+        legends need more height than the main plot.
+        Second row is for brackets (if needed).
+        Third row is for mainplot and dendrogram/totals
+        (legend goes in a separate area).
+        If axes are swapped, rows and columns are swapped.
+        """
+        category_height = self.DEFAULT_CATEGORY_HEIGHT
         if self.var_groups:
             # add some space in case 'brackets' want to be plotted on top of the image
             if self.are_axes_swapped:
@@ -692,7 +915,6 @@ class BasePlot:
         else:
             var_groups_height = 0
 
-        mainplot_width = mainplot_width - self.group_extra_size
         spacer_height = self.height - var_groups_height - mainplot_height
         if not self.are_axes_swapped:
             height_ratios = [spacer_height, var_groups_height, mainplot_height]
@@ -701,91 +923,64 @@ class BasePlot:
         else:
             height_ratios = [spacer_height, self.group_extra_size, mainplot_height]
             width_ratios = [mainplot_width, var_groups_height]
-            # gridspec is the same but rows and columns are swapped
 
-        if self.fig_title is not None and self.fig_title.strip() != "":
-            # for the figure title use the ax that contains
-            # all the main graphical elements (main plot, dendrogram etc)
-            # otherwise the title may overlay with the figure.
-            # also, this puts the title centered on the main figure and not
-            # centered between the main figure and the legends
-            _ax = self.fig.add_subplot(gs[0, 0])
-            _ax.axis("off")
-            _ax.set_title(self.fig_title)
-
-        # the main plot is divided into three rows and two columns
-        # first row is an spacer that is adjusted in case the
-        #           legends need more height than the main plot
-        # second row is for brackets (if needed),
-        # third row is for mainplot and dendrogram/totals (legend goes in gs[0,1]
-        # defined earlier)
-        mainplot_gs = gridspec.GridSpecFromSubplotSpec(
+        return gridspec.GridSpecFromSubplotSpec(
             nrows=3,
             ncols=2,
             wspace=self.wspace,
             hspace=0.0,
-            subplot_spec=gs[0, 0],
+            subplot_spec=spec,
             width_ratios=width_ratios,
             height_ratios=height_ratios,
         )
-        main_ax = self.fig.add_subplot(mainplot_gs[2, 0])
-        return_ax_dict["mainplot_ax"] = main_ax
-        if not self.are_axes_swapped:
-            if self.plot_group_extra is not None:
-                group_extra_ax = self.fig.add_subplot(mainplot_gs[2, 1], sharey=main_ax)
-                group_extra_orientation = "right"
-            if self.var_groups:
-                gene_groups_ax = self.fig.add_subplot(mainplot_gs[1, 0], sharex=main_ax)
-                var_group_orientation = "top"
-        else:
-            if self.plot_group_extra:
-                group_extra_ax = self.fig.add_subplot(mainplot_gs[1, 0], sharex=main_ax)
-                group_extra_orientation = "top"
-            if self.var_groups:
-                gene_groups_ax = self.fig.add_subplot(mainplot_gs[2, 1], sharey=main_ax)
-                var_group_orientation = "right"
+
+    def _plot_group_extra_and_var_groups(
+        self, mainplot_gs: gridspec.GridSpecFromSubplotSpec, main_ax: Axes
+    ) -> dict[str, Axes]:
+        """Add and plot dendrogram/totals and var group brackets next to the main plot."""
+        # position, shared axis, and orientation of the axes right of / above main_ax
+        right = mainplot_gs[2, 1], dict(sharey=main_ax), "right"
+        top = mainplot_gs[1, 0], dict(sharex=main_ax), "top"
+        (
+            (extra_spec, extra_kw, extra_orientation),
+            (var_spec, var_kw, var_orientation),
+        ) = (top, right) if self.are_axes_swapped else (right, top)
+
+        ax_dict: dict[str, Axes] = {}
+        if self.plot_group_extra is not None:
+            ax_dict["group_extra_ax"] = self.fig.add_subplot(extra_spec, **extra_kw)
+        if self.var_groups:
+            ax_dict["gene_group_ax"] = self.fig.add_subplot(var_spec, **var_kw)
 
         if self.plot_group_extra is not None:
-            if self.plot_group_extra["kind"] == "dendrogram":
-                _plot_dendrogram(
-                    group_extra_ax,
-                    self.adata,
-                    self.groupby,
-                    dendrogram_key=self.plot_group_extra["dendrogram_key"],
-                    ticks=self.plot_group_extra["dendrogram_ticks"],
-                    orientation=group_extra_orientation,
-                )
-            if self.plot_group_extra["kind"] == "group_totals":
-                self._plot_totals(group_extra_ax, group_extra_orientation)
-
-            return_ax_dict["group_extra_ax"] = group_extra_ax
-
+            self._plot_group_extra(ax_dict["group_extra_ax"], extra_orientation)
         # plot group legends on top or left of main_ax (if given)
         if self.var_groups:
             _plot_var_groups_brackets(
-                gene_groups_ax,
+                ax_dict["gene_group_ax"],
                 var_groups=self.var_groups,
                 rotation=self.var_group_rotation,
                 left_adjustment=0.2,
                 right_adjustment=0.7,
-                orientation=var_group_orientation,
+                orientation=var_orientation,
                 wide=True,
             )
-            return_ax_dict["gene_group_ax"] = gene_groups_ax
+        return ax_dict
 
-        # plot the mainplot
-        normalize = self._mainplot(main_ax)
-
-        # code from pandas.plot in add_totals adds
-        # minor ticks that need to be removed
-        main_ax.yaxis.set_tick_params(which="minor", left=False, right=False)
-        main_ax.xaxis.set_tick_params(which="minor", top=False, bottom=False, length=0)
-        main_ax.set_zorder(100)
-        if self.legends_width > 0:
-            legend_ax = self.fig.add_subplot(gs[0, 1])
-            self._plot_legend(legend_ax, return_ax_dict, normalize)
-
-        self.ax_dict = return_ax_dict
+    def _plot_group_extra(
+        self, group_extra_ax: Axes, orientation: Literal["top", "right"]
+    ) -> None:
+        if self.plot_group_extra["kind"] == "dendrogram":
+            _plot_dendrogram(
+                group_extra_ax,
+                self.adata,
+                self.groupby,
+                dendrogram_key=self.plot_group_extra["dendrogram_key"],
+                ticks=self.plot_group_extra["dendrogram_ticks"],
+                orientation=orientation,
+            )
+        if self.plot_group_extra["kind"] == "group_totals":
+            self._plot_totals(group_extra_ax, orientation)
 
     def show(self, *, return_axes: bool | None = None) -> dict[str, Axes] | None:
         """Show the figure.
