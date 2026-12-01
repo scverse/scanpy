@@ -274,6 +274,7 @@ nitpick_ignore = [
     ("py:class", "numpy.random.mtrand.RandomState"),
     ("py:class", "scanpy.neighbors._types.KnnTransformerLike"),
     ("py:class", "scanpy._settings.presets.Default"),
+    ("py:class", "scanpy_v1_plotting._compat.Default"),
 ]
 
 # Options for plot examples

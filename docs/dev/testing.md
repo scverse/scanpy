@@ -75,7 +75,8 @@ While computational functions will return arrays and values, it can be harder to
 
 To make this easier, we use the `plot_cmp` fixture for comparing plotting results (search the test suite for example usage).
 This is used to check that generated plots look the same as they did previously.
-Reference images (the expected output) are stored as `expected.png` in a per-test directory under `tests/plotting/legacy/_images/{matplotlib-version}`,
+The legacy (matplotlib) plotting tests live in the [scanpy-v1-plotting] repository.
+Reference images (the expected output) are stored there as `expected.png` in a per-test directory under `tests/_images/{matplotlib-version}`,
 where the version segment is the minor version of `matplotlib` the images were generated with (e.g. `3.10`).
 When run, the test suite will generate an `actual.png` file next to the reference image for each check.
 These files are compared, and if the `actual` plot differs from the reference plot, an `actual-failed-diff.png` is also generated.
@@ -85,3 +86,5 @@ A common gotcha here is that plots often change slightly on different machines/ 
 `scanpy`’s test suite sets a number of environment variables to ensure as similar of plots as possible.
 When adding new reference plots, the recommended workflow is to write the test as though an expected result already exists,
 run it once to generate the `actual.png`, then rename that file to `expected.png` if it looks correct.
+
+[scanpy-v1-plotting]: https://github.com/scverse/scanpy-v1-plotting
