@@ -1,28 +1,25 @@
 # Scanpy outfiles
-/cache/
 /data/
 /write/
+/figures/
 
 # Docs
 /docs/_build/
-/docs/generated/
 /docs/data/
 /docs/api/generated
 /docs/external/generated
 /docs/jupyter_execute
 
 # tests
-/*coverage*
-/nunit/
-/.cache/
-/.pytest_cache/
-/scanpy/tests/test*.h5ad
-/scanpy/tests/figures/
-/scanpy/tests/notebooks/figures/
+/*cache/
+/test-data/
+/tests/test*.h5ad
+/tests/**/*actual.png
+/tests/**/*failed-diff.png
 
 # Environment management
 /Pipfile
-/Pipfile.lock
+/*.lock
 /requirements*.lock
 
 # always-ignore extensions
@@ -30,9 +27,8 @@
 
 # Python build files
 __pycache__/
+/ci/scanpy-low-vers.txt
 /dist/
-/build/
-/scanpy.egg-info/
 /*-env/
 /env-*/
 /environment.yml
@@ -45,4 +41,7 @@ Thumbs.db
 
 # IDEs and editors
 /.idea/
-/.vscode/
+
+# asv benchmark files
+/benchmarks/.asv
+/benchmarks/data/
