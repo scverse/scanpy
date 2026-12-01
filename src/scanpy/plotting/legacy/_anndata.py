@@ -1053,10 +1053,14 @@ class _ViolinPlot:
     """Column of `obs_tidy` to use for the x axis."""
     ys: Sequence[str] = field(init=False)
     """Columns of `obs_tidy` to use for the y axis, one per panel."""
+    strip_kw: dict[str, object] = field(init=False)
+    """Keyword arguments for :func:`seaborn.stripplot`."""
 
     def plot(self, *, multi_panel: bool) -> Axes | list[Axes] | FacetGrid:
         ylabels = self._ylabels()
+        user_hue = self.kwds.get("hue")
         self.obs_tidy, self.x, self.ys = self._get_obs_tidy()
+        self.strip_kw = self._strip_kw(user_hue)
 
         if multi_panel and self.groupby is None and len(self.ys) == 1:
             # This is a quick and dirty way for adapting scales across several
@@ -1089,17 +1093,28 @@ class _ViolinPlot:
         Also sets the default palette for `groupby` in `kwds`.
         """
         adata, keys, groupby = self.adata, self.keys, self.groupby
-        if groupby is None:
-            with own_deprecations():  # `anndata.acc` is optional, so no `use`
-                obs_df = get.obs_df(
-                    adata, keys=keys, layer=self.layer, use_raw=self.use_raw
-                )
-            return pd.melt(obs_df, value_vars=keys), "variable", ["value"]
-
+        user_hue = self.kwds.get("hue")
         with own_deprecations():  # `anndata.acc` is optional, so no `use`
             obs_df = get.obs_df(
-                adata, keys=[groupby, *keys], layer=self.layer, use_raw=self.use_raw
+                adata,
+                keys=list(
+                    dict.fromkeys(
+                        k for k in [groupby, *keys, user_hue] if k is not None
+                    )
+                ),
+                layer=self.layer,
+                use_raw=self.use_raw,
             )
+        if groupby is None:
+            obs_tidy = pd.melt(
+                obs_df, value_vars=keys, id_vars=[user_hue] if user_hue else None
+            )
+            return obs_tidy, "variable", ["value"]
+
+        hue_key = self.kwds["hue"] = user_hue or groupby
+        if hue_key == groupby:
+            # hue == x, seaborn wrongly detects need for dodging with pandas 3
+            self.kwds.setdefault("dodge", False)
         if self.kwds.get("palette") is None:
             if not isinstance(adata.obs[groupby].dtype, CategoricalDtype):
                 msg = (
@@ -1107,18 +1122,38 @@ class _ViolinPlot:
                     f"but is of dtype {adata.obs[groupby].dtype}."
                 )
                 raise ValueError(msg)
-            _utils.add_colors_for_categorical_sample_annotation(adata, groupby)
-            self.kwds["hue"] = groupby
-            # hue == x, seaborn wrongly detects need for dodging with pandas 3
-            self.kwds.setdefault("dodge", False)
-            self.kwds["palette"] = dict(
-                zip(
-                    obs_df[groupby].cat.categories,
-                    adata.uns[f"{groupby}_colors"],
-                    strict=True,
+            # A user-supplied non-categorical hue is left to seaborn's own
+            # palette handling (e.g. a continuous colormap).
+            if isinstance(adata.obs[hue_key].dtype, CategoricalDtype):
+                _utils.add_colors_for_categorical_sample_annotation(adata, hue_key)
+                self.kwds["palette"] = dict(
+                    zip(
+                        obs_df[hue_key].cat.categories,
+                        adata.uns[f"{hue_key}_colors"],
+                        strict=True,
+                    )
                 )
-            )
         return obs_df, groupby, keys
+
+    def _strip_kw(self, user_hue: str | None) -> dict[str, object]:
+        """Keyword arguments for :func:`seaborn.stripplot` matching the violins’ hue."""
+        if user_hue is None or user_hue == self.groupby:
+            return dict(color="black")
+        # When the user colors violins by a second grouping, dodge the
+        # strip points the same way so they land on their violins.
+        hue_col = self.obs_tidy[user_hue]
+        levels = (
+            hue_col.cat.categories
+            if isinstance(hue_col.dtype, CategoricalDtype)
+            else hue_col.unique()
+        )
+        # `color` + `hue` would make a gradient, so map every level to black
+        return dict(
+            hue=user_hue,
+            dodge=True,
+            legend=False,
+            palette=dict.fromkeys(levels, "black"),
+        )
 
     def _plot_multi_panel(self) -> FacetGrid:
         """Plot one violin per key in a FacetGrid with independent y scales."""
@@ -1147,8 +1182,8 @@ class _ViolinPlot:
                     data=grouped_df.get_group(key),
                     jitter=self.jitter,
                     size=self.size,
-                    color="black",
                     ax=g.axes_dict[key],
+                    **self.strip_kw,
                 )
         if self.log:
             g.set(yscale="log")
@@ -1187,9 +1222,9 @@ class _ViolinPlot:
                     data=self.obs_tidy,
                     order=self.order,
                     jitter=self.jitter,
-                    color="black",
                     size=self.size,
                     ax=ax_base,
+                    **self.strip_kw,
                 )
             if xlabel == "" and self.groupby is not None and self.rotation is None:
                 xlabel = self.groupby.replace("_", " ")
