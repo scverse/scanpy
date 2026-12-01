@@ -148,16 +148,11 @@ class MatrixPlot(BasePlot):
 
         if values_df is None:
             # compute mean value
-            values_df = (
-                self.obs_tidy
-                .groupby(level=0, observed=True)
-                .mean()
-                .loc[
-                    self.categories_order
-                    if self.categories_order is not None
-                    else self.categories
-                ]
-            )
+            values_df = self._aggregate("mean").loc[
+                self.categories_order
+                if self.categories_order is not None
+                else self.categories
+            ]
 
             if standard_scale == "group":
                 values_df = values_df.sub(values_df.min(axis=1), axis=0)
@@ -178,9 +173,9 @@ class MatrixPlot(BasePlot):
 
     def style(
         self,
-        cmap: Colormap | str | None | Default = Default("no change"),
-        edge_color: ColorLike | None | Default = Default("no change"),
-        edge_lw: float | None | Default = Default("no change"),
+        cmap: Colormap | str | Default | None = Default("no change"),
+        edge_color: ColorLike | Default | None = Default("no change"),
+        edge_lw: float | Default | None = Default("no change"),
     ) -> Self:
         r"""Modify plot visual parameters.
 

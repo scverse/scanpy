@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pandas as pd
+import zarr.storage
 from anndata import AnnData, OldFormatWarning
 from packaging.version import Version
 from scverse_misc import Deprecation, deprecated
@@ -13,16 +14,18 @@ from scverse_misc import Deprecation, deprecated
 from .. import _utils
 from .._compat import pkg_version
 from .._docs import doc_rng
-from .._settings import Verbosity, settings
+from .._settings import Preset, Verbosity, settings
 from .._utils import _doc_params
 from .._utils._doctests import doctest_internet, doctest_needs, doctest_skipif
 from .._utils.random import _accepts_legacy_random_state, _legacy_random_state
-from ..readwrite import read, read_h5ad
-from ._utils import check_datasetdir_exists
+from ..io._download import download
+from ..io._read import read, read_zarr
+from ._utils import check_datasetdir_exists, fetch_dataset
 
 if TYPE_CHECKING:
     from typing import Literal
 
+    from .._compat import CSRBase
     from .._utils.random import RNGLike, SeedLike
 
     type VisiumSampleID = Literal[
@@ -116,9 +119,9 @@ def blobs(
     return AnnData(x, obs=dict(blobs=y.astype(str)))
 
 
+@deprecated(Deprecation("1.13.0"))
 @_doctest_skipif_old_anndata
 @doctest_internet
-@check_datasetdir_exists
 def burczynski06() -> AnnData:
     """Bulk data with conditions ulcerative colitis (UC) and Crohn’s disease (CD) :cite:p:`Burczynski2006`.
 
@@ -134,6 +137,8 @@ def burczynski06() -> AnnData:
     --------
     >>> import scanpy as sc
     >>> sc.datasets.burczynski06()
+    FutureWarning: The function burczynski06 is deprecated and will be removed in the future.
+        sc.datasets.burczynski06()
     UserWarning: Variable names are not unique. To make them unique, call `.var_names_make_unique`.
         ...
     AnnData object with n_obs × n_vars = 127 × 22283
@@ -141,9 +146,7 @@ def burczynski06() -> AnnData:
         layers: None (.X)
 
     """
-    filename = settings.datasetdir / "burczynski06/GDS1615_full.soft.gz"
-    url = "https://exampledata.scverse.org/scanpy/GDS1615_full.soft.gz"
-    return read(filename, backup_url=url)
+    return read(fetch_dataset("burczynski06"))
 
 
 @_doctest_skipif_old_anndata
@@ -158,6 +161,9 @@ def krumsiek11() -> AnnData:
     See also the discussion of this data in :cite:t:`Wolf2019`.
 
     Simulate via :func:`~scanpy.tl.sim`.
+
+    The observation names are simulation time steps, which repeat across branches.
+    With :attr:`~scanpy.Preset.ScanpyV2Preview`, they are made unique.
 
     Returns
     -------
@@ -175,8 +181,13 @@ def krumsiek11() -> AnnData:
         layers: None (.X)
 
     """  # noqa: D401
-    with settings.override(verbosity=Verbosity.error):  # suppress output...
+    v2 = settings.preset is Preset.ScanpyV2Preview
+    with settings.override(verbosity=Verbosity.error), warnings.catch_warnings():
+        if v2:  # obs names are time steps, repeated per branch
+            warnings.filterwarnings("ignore", "Observation names are not unique")
         adata = read(HERE / "krumsiek11.txt", first_column_names=True)
+    if v2:
+        adata.obs_names_make_unique()
     adata.uns["iroot"] = 0
     fate_labels = {0: "Stem", 159: "Mo", 319: "Ery", 459: "Mk", 619: "Neu"}
     adata.uns["highlights"] = fate_labels
@@ -193,7 +204,6 @@ def krumsiek11() -> AnnData:
 @_doctest_skipif_old_anndata
 @doctest_internet
 @doctest_needs("openpyxl")
-@check_datasetdir_exists
 def moignard15() -> AnnData:
     r"""Hematopoiesis in early mouse embryos :cite:p:`Moignard2015`.
 
@@ -221,11 +231,7 @@ def moignard15() -> AnnData:
         layers: None (.X)
 
     """
-    filename = settings.datasetdir / "moignard15/nbt.3154-S3.xlsx"
-    backup_url = (
-        "https://exampledata.scverse.org/scanpy/41587_2015_BFnbt3154_MOESM4_ESM.xlsx"
-    )
-    adata = read(filename, sheet="dCt_values.txt", backup_url=backup_url)
+    adata = read(fetch_dataset("moignard15"), sheet="dCt_values.txt")
     # filter out 4 genes as in Haghverdi et al. (2016)
     gene_subset = ~np.isin(adata.var_names, ["Eif2b1", "Mrpl19", "Polr2a", "Ubc"])
     adata = adata[:, gene_subset].copy()  # retain non-removed genes
@@ -254,7 +260,6 @@ def moignard15() -> AnnData:
 
 @_doctest_skipif_old_anndata
 @doctest_internet
-@check_datasetdir_exists
 def paul15() -> AnnData:
     """Development of Myeloid Progenitors :cite:p:`Paul2015`.
 
@@ -279,11 +284,7 @@ def paul15() -> AnnData:
     """
     import h5py
 
-    filename = settings.datasetdir / "paul15/paul15.h5"
-    filename.parent.mkdir(exist_ok=True)
-    backup_url = "https://exampledata.scverse.org/scanpy/paul15.h5"
-    _utils.check_presence_download(filename, backup_url)
-    with h5py.File(filename, "r") as f:
+    with h5py.File(fetch_dataset("paul15"), "r") as f:
         # Coercing to float32 for backwards compatibility
         x = f["data.debatched"][()].astype(np.float32)
         gene_names = f["data.debatched_rownames"][()].astype(str)
@@ -314,6 +315,7 @@ def paul15() -> AnnData:
     return adata
 
 
+@deprecated(Deprecation("1.13.0"))
 @_doctest_skipif_old_anndata
 def toggleswitch() -> AnnData:
     """Simulated toggleswitch.
@@ -330,6 +332,8 @@ def toggleswitch() -> AnnData:
     --------
     >>> import scanpy as sc
     >>> sc.datasets.toggleswitch()  # doctest: +ELLIPSIS
+    FutureWarning: The function toggleswitch is deprecated and will be removed in the future.
+        sc.datasets.toggleswitch()  # doctest: +ELLIPSIS
     UserWarning: Observation names are not unique. To make them unique, call `.obs_names_make_unique`.
         ...
     AnnData object with n_obs × n_vars = 200 × 2
@@ -349,14 +353,36 @@ def pbmc68k_reduced() -> AnnData:
 
     `PBMC 68k dataset`_ from 10x Genomics.
 
-    The original PBMC 68k dataset was preprocessed with steps including
-    :func:`~scanpy.pp.normalize_total`\ [#norm]_ and :func:`~scanpy.pp.scale`.
-    It was saved keeping only 724 cells and 221 highly variable genes.
+    The original PBMC 68k dataset was preprocessed with steps very similar to the following:
 
-    The saved file contains the annotation of cell types (key: `'bulk_labels'`),
-    UMAP coordinates, louvain clustering and gene rankings based on the `bulk_labels`.
+    ..  code-block:: python
 
-    .. [#norm] Back when the dataset was created, ``sc.pp.normalize_per_cell`` was used instead.
+        import scanpy as sc
+
+        adata = sc.io.read_10x_mtx(
+            "./data/filtered/filtered_matrices_mex/hg19/",
+            var_names="gene_symbols",
+        )
+        adata.var_names_make_unique()
+
+        sc.pp.filter_cells(adata, min_genes=200)
+        sc.pp.filter_genes(adata, min_counts=125)
+
+        sc.pp.normalize_total(adata, target_sum=1e4)
+        sc.pp.log1p(adata)
+        if sc.settings.preset == sc.Preset.ScanpyV2Preview:
+            adata.layers["log_counts"] = adata.X.copy()
+        else:
+            adata.raw = adata.copy()
+            adata.raw.X.data = adata.raw.X.data.round(3)
+
+        sc.pp.highly_variable_genes(adata)
+        sc.pp.subsample(adata, n_obs=700)
+        sc.pp.scale(adata)
+
+    The `.obs["bulk_labels"]` were obtained as described in :cite:t:`Zheng2017`.
+    UMAP coordinates, louvain clustering and gene rankings were calculated based on the `bulk_labels`.
+
     .. _PBMC 68k dataset: https://www.10xgenomics.com/datasets/fresh-68-k-pbm-cs-donor-a-1-standard-1-1-0
 
     Returns
@@ -374,22 +400,41 @@ def pbmc68k_reduced() -> AnnData:
         obsm: 'X_pca', 'X_umap'
         varm: 'PCs'
         obsp: 'connectivities', 'distances'
-        layers: None (.X)
+        layers: 'counts', None (.X)
 
     """
     from scanpy._settings import Preset, settings
 
-    adata = read_h5ad(HERE / "10x_pbmc68k_reduced.h5ad")
+    with zarr.storage.ZipStore(
+        HERE / "10x_pbmc68k_reduced.zarr.zip", mode="r"
+    ) as store:
+        adata = read_zarr(zarr.open_group(store=store, mode="r"))
+
+    # normalize using `n_counts`,
+    # i.e. the size factors computed over all genes passing the initial filtering.
+    size_factors = adata.obs["n_counts"].to_numpy() / 1e4
+    counts = cast("CSRBase", adata.layers["counts"])
+
+    log_counts = counts.astype(np.float32)
+    log_counts.data /= np.repeat(size_factors, np.diff(log_counts.indptr))
+    log_counts.data = np.log1p(log_counts.data)
+
     if settings.preset is Preset.ScanpyV2Preview:
-        adata.layers["counts"] = adata.raw.X
-        del adata.raw
-        adata.obsm = {k.removeprefix("X_"): v for k, v in adata.obsm.items()}
+        adata.layers["log_counts"] = log_counts
+    else:
+        adata.obsm = {f"X_{k}": v for k, v in adata.obsm.items()}
+        adata.varm["PCs"] = adata.varm.pop("pca")
+        del adata.obs["leiden"], adata.uns["leiden"]
+        # matches the precision of the original, pre-2.0 shipped `.raw`
+        log_counts.data = np.round(log_counts.data, 3)
+        # tie-break rounding boundary like the original did
+        log_counts[357, 715] = 4.019
+        adata.raw = AnnData(X=log_counts, var=adata.var[[]])
     return adata
 
 
 @_doctest_skipif_old_anndata
 @doctest_internet
-@check_datasetdir_exists
 def pbmc3k() -> AnnData:
     r"""3k PBMCs from 10x Genomics.
 
@@ -410,7 +455,7 @@ def pbmc3k() -> AnnData:
 
     .. code:: python
 
-        adata = sc.read_10x_mtx(
+        adata = sc.io.read_10x_mtx(
             # the directory with the `.mtx` file
             './data/filtered_gene_bc_matrices/hg19/',
             # use gene symbols for the variable names (variables-axis index)
@@ -435,16 +480,13 @@ def pbmc3k() -> AnnData:
         layers: None (.X)
 
     """
-    url = "https://exampledata.scverse.org/scanpy/pbmc3k_raw.h5ad"
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", category=OldFormatWarning)
-        adata = read(settings.datasetdir / "pbmc3k_raw.h5ad", backup_url=url)
-    return adata
+        return read(fetch_dataset("pbmc3k"))
 
 
 @_doctest_skipif_old_anndata
 @doctest_internet
-@check_datasetdir_exists
 def pbmc3k_processed() -> AnnData:
     """Processed 3k PBMCs from 10x Genomics.
 
@@ -459,6 +501,15 @@ def pbmc3k_processed() -> AnnData:
     As analysis steps, the embeddings :func:`~scanpy.tl.tsne` and :func:`~scanpy.tl.umap` are performed.
     Communities are identified using :func:`~scanpy.tl.louvain` and marker genes using :func:`~scanpy.tl.rank_genes_groups`.
 
+    With :attr:`~scanpy.Preset.ScanpyV2Preview`:
+
+    - no :attr:`~anndata.AnnData.raw`: :attr:`~anndata.AnnData.X` has all genes (logarithmized, not scaled),
+      `.var["highly_variable"]` marks the ones used for PCA
+    - embedding keys as written by the preset: no `X_` prefix for :attr:`~anndata.AnnData.obsm` keys,
+      `.varm["pca"]` instead of `.varm["PCs"]`, `graph_fr` instead of `draw_graph_fr`/`draw_graph`
+    - cell types in `.obs["cell_type"]` instead of `.obs["louvain"]`
+    - :func:`~scanpy.tl.leiden` clusters in `.obs["leiden"]`
+
     Returns
     -------
     Annotated data matrix.
@@ -470,19 +521,46 @@ def pbmc3k_processed() -> AnnData:
     AnnData object with n_obs × n_vars = 2638 × 1838
         obs: 'n_genes', 'percent_mito', 'n_counts', 'louvain'
         var: 'n_cells'
-        uns: 'draw_graph', 'louvain', 'louvain_colors', 'neighbors', 'pca', 'rank_genes_groups'
+        uns: 'neighbors', 'pca', 'rank_genes_groups', 'draw_graph', 'louvain_colors', 'louvain'
         obsm: 'X_pca', 'X_tsne', 'X_umap', 'X_draw_graph_fr'
         varm: 'PCs'
-        obsp: 'distances', 'connectivities'
+        obsp: 'connectivities', 'distances'
         layers: None (.X)
 
     """  # noqa: D401
-    url = "https://exampledata.scverse.org/scanpy/pbmc3k.h5ad"
+    from .. import pp
 
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", category=OldFormatWarning)
-        warnings.filterwarnings("ignore", r"Moving.*from.*uns.*to.*obsp", FutureWarning)
-        return read(settings.datasetdir / "pbmc3k_processed.h5ad", backup_url=url)
+    path = fetch_dataset("pbmc3k_processed")
+    with zarr.storage.ZipStore(path, mode="r") as store:
+        adata = read_zarr(zarr.open_group(store=store, mode="r"))
+    if settings.preset is Preset.ScanpyV2Preview:
+        return adata
+
+    adata.obsm = {f"X_{k}": v for k, v in adata.obsm.items()}
+    adata.obsm["X_draw_graph_fr"] = adata.obsm.pop("X_graph_fr")
+    adata.uns["draw_graph"] = adata.uns.pop("graph_fr")
+    adata.varm["PCs"] = adata.varm.pop("pca")
+    adata.obs = adata.obs.drop(columns="leiden").rename(
+        columns={"cell_type": "louvain"}
+    )
+    adata.uns["louvain_colors"] = adata.uns.pop("cell_type_colors")
+    adata.uns["louvain"] = dict(params=dict(random_state=0, resolution=1))
+    del adata.uns["leiden"], adata.uns["pca"]["params"]
+    adata.uns["rank_genes_groups"]["params"] |= dict(groupby="louvain", use_raw=True)
+
+    # `X` is log1p of the counts, as was v1’s `.raw`
+    hvg = adata.var.pop("highly_variable").to_numpy()
+    adata.raw = adata
+    adata = adata[:, hvg].copy()
+    # v1’s `X` was normalized over all genes (`n_counts`) before subsetting and `log1p`
+    x = cast("CSRBase", adata.X)
+    size_factors = adata.obs["n_counts"].to_numpy() / 1e4
+    x.data = np.log1p(np.expm1(x.data) / np.repeat(size_factors, np.diff(x.indptr)))
+    pp.regress_out(adata, ["n_counts", "percent_mito"])
+    pp.scale(adata, max_value=10)
+    assert isinstance(adata.var, pd.DataFrame)
+    adata.var = adata.var.drop(columns=["mean", "std"])
+    return adata
 
 
 def _download_visium_dataset(
@@ -516,9 +594,7 @@ def _download_visium_dataset(
     # Download spatial data
     tar_filename = f"{sample_id}_spatial.tar.gz"
     tar_pth = sample_dir / tar_filename
-    _utils.check_presence_download(
-        filename=tar_pth, backup_url=f"{url_prefix}/{tar_filename}"
-    )
+    download(f"{url_prefix}/{tar_filename}", tar_pth)
     with tarfile.open(tar_pth) as f:
         f.extraction_filter = tarfile.data_filter
         for el in f:
@@ -526,17 +602,14 @@ def _download_visium_dataset(
                 f.extract(el, sample_dir)
 
     # Download counts
-    _utils.check_presence_download(
-        filename=sample_dir / "filtered_feature_bc_matrix.h5",
-        backup_url=f"{url_prefix}/{sample_id}_filtered_feature_bc_matrix.h5",
+    download(
+        f"{url_prefix}/{sample_id}_filtered_feature_bc_matrix.h5",
+        sample_dir / "filtered_feature_bc_matrix.h5",
     )
 
     # Download image
     if download_image:
-        _utils.check_presence_download(
-            filename=sample_dir / "image.tif",
-            backup_url=f"{url_prefix}/{sample_id}_image.tif",
-        )
+        download(f"{url_prefix}/{sample_id}_image.tif", sample_dir / "image.tif")
 
     return sample_dir
 
@@ -584,7 +657,7 @@ def visium_sge(
         layers: None (.X)
 
     """  # noqa: D401
-    from ..readwrite import read_visium
+    from ..io._read import read_visium
 
     spaceranger_version = "1.1.0" if "V1_" in sample_id else "1.2.0"
     sample_dir = _download_visium_dataset(

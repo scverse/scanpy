@@ -9,28 +9,50 @@ import numpy as np
 import pandas as pd
 from anndata import AnnData
 from fast_array_utils.numba import njit
+from fast_array_utils.types import HasArrayNamespace
 from scipy import sparse
+from scverse_misc import Deprecation, deprecated_arg
 
 from .. import _utils
 from .. import logging as logg
 from .._compat import CSBase, DaskArray, warn
+from .._docs import (
+    DEPR_RAW,
+    doc_mask,
+    doc_out_key,
+    doc_use,
+)
 from .._settings import Default, Preset, settings
 from .._settings.presets import DETest
 from .._utils import (
+    _doc_params,
     _numba_thread_limit,
     check_nonnegative_integers,
+    check_use_raw,
+    dim_acc,
     get_literal_vals,
-    obs_acc,
     raise_not_implemented_error_if_backed_type,
 )
-from ..get import _check_mask, _get_arr, aggregate
+from ..get import aggregate
 from ..get._aggregated import _chan_combine
+from ..get._out import _out_key, deprecated_copy
+from ..get._uns import _use_to_uns
+from ..get._use import (
+    _check_mask,
+    _get_arr,
+    _mask_arg,
+    _obs_col,
+    _resolve_layer,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable
-    from typing import Literal
+    from collections.abc import Callable, Generator, Iterable
+    from typing import Any, Literal
 
+    from anndata import Raw
     from numpy.typing import NDArray
+
+    from ..get._types import AdRef, LayerAcc, Mask
 
 
 type _CorrMethod = Literal["benjamini-hochberg", "bonferroni"]
@@ -115,7 +137,7 @@ def _ranks(
     /,
     mask_obs: NDArray[np.bool] | None = None,
     mask_obs_rest: NDArray[np.bool] | None = None,
-) -> Generator[tuple[NDArray[np.float64], int, int], None, None]:
+) -> Generator[tuple[NDArray[np.float64], int, int]]:
     n_genes = x.shape[1]
 
     if isinstance(x, CSBase):
@@ -237,6 +259,13 @@ def _vars_rest(
     return vars_rest
 
 
+def _expm1_func(adata: AnnData) -> Callable[[NDArray], NDArray]:
+    """Get the inverse of :func:`~scanpy.pp.log1p` with the base used for `adata`."""
+    if (base := adata.uns.get("log1p", {}).get("base")) is not None:
+        return lambda x: np.expm1(x * np.log(base))
+    return np.expm1
+
+
 class _RankGenes:
     def __init__(
         self,
@@ -247,47 +276,21 @@ class _RankGenes:
         mask_var: NDArray[np.bool] | None = None,
         reference: Literal["rest"] | str = "rest",
         use_raw: bool = True,
+        use: LayerAcc | str | None = None,
         layer: str | None = None,
         comp_pts: bool = False,
     ) -> None:
         self.mask_var = mask_var
-        if (base := adata.uns.get("log1p", {}).get("base")) is not None:
-            self.expm1_func = lambda x: np.expm1(x * np.log(base))
-        else:
-            self.expm1_func = np.expm1
+        self.expm1_func = _expm1_func(adata)
         self.group_col = adata.obs[groupby].array
 
-        self.groups_order, self.groups_masks_obs = _utils.select_groups(
-            adata, groups, groupby
+        self.groups_order, self.groups_masks_obs = self._select_groups(
+            adata, groups, groupby, reference=reference
         )
 
-        # Singlet groups cause division by zero errors
-        invalid_groups_selected = set(self.groups_order) & set(
-            adata.obs[groupby].value_counts().loc[lambda x: x < 2].index
+        adata_comp, x = self._get_comp_matrix(
+            adata, use=use, layer=layer, use_raw=use_raw
         )
-
-        if len(invalid_groups_selected) > 0:
-            msg = (
-                f"Could not calculate statistics for groups {', '.join(invalid_groups_selected)} "
-                "since they only contain one sample."
-            )
-            raise ValueError(msg)
-
-        adata_comp = adata
-        if layer is not None:
-            if use_raw:
-                msg = "Cannot specify `layer` and have `use_raw=True`."
-                raise ValueError(msg)
-            x = adata_comp.layers[layer]
-        else:
-            if use_raw and adata.raw is not None:
-                adata_comp = adata.raw
-            x = adata_comp.X
-        raise_not_implemented_error_if_backed_type(x, "rank_genes_groups")
-
-        # for correct getnnz calculation
-        if isinstance(x, CSBase):
-            x.eliminate_zeros()
 
         if self.mask_var is not None:
             self.X = x[:, self.mask_var]
@@ -315,6 +318,81 @@ class _RankGenes:
         # for logreg only
         self.grouping_mask = adata.obs[groupby].isin(self.groups_order)
         self.grouping = adata.obs.loc[self.grouping_mask, groupby]
+
+    @staticmethod
+    def _select_groups(
+        adata: AnnData,
+        groups: Iterable[str] | Literal["all"],
+        groupby: str,
+        *,
+        reference: str,
+    ) -> tuple[list[str], NDArray[np.bool]]:
+        """Select groups to compare (and the reference), check that they're valid."""
+        if groups == "all":
+            groups_order = "all"
+        elif isinstance(groups, str | int):
+            msg = "Specify a sequence of groups"
+            raise ValueError(msg)
+        else:
+            groups_order = list(groups)
+            if isinstance(groups_order[0], int):
+                groups_order = [str(n) for n in groups_order]
+            if reference != "rest" and reference not in set(groups_order):
+                groups_order += [reference]
+        if reference != "rest" and reference not in adata.obs[groupby].cat.categories:
+            cats = adata.obs[groupby].cat.categories.tolist()
+            msg = f"reference = {reference} needs to be one of groupby = {cats}."
+            raise ValueError(msg)
+
+        groups_order, groups_masks_obs = _utils.select_groups(
+            adata, groups_order, groupby
+        )
+
+        # Singlet groups cause division by zero errors
+        invalid_groups_selected = set(groups_order) & set(
+            adata.obs[groupby].value_counts().loc[lambda x: x < 2].index
+        )
+
+        if len(invalid_groups_selected) > 0:
+            msg = (
+                f"Could not calculate statistics for groups {', '.join(invalid_groups_selected)} "
+                "since they only contain one sample."
+            )
+            raise ValueError(msg)
+        return groups_order, groups_masks_obs
+
+    @staticmethod
+    def _get_comp_matrix(
+        adata: AnnData,
+        *,
+        use: LayerAcc | str | None,
+        layer: str | None,
+        use_raw: bool,
+    ) -> tuple[AnnData | Raw, Any]:
+        """Get the AnnData (or Raw) to compare and its expression matrix."""
+        adata_comp = adata
+        if use is not None:
+            if use_raw:
+                msg = "Cannot specify `use` and have `use_raw=True`."
+                raise ValueError(msg)
+            x = _get_arr(adata_comp, use)
+        elif layer is not None:
+            if use_raw:
+                msg = "Cannot specify `layer` and have `use_raw=True`."
+                raise ValueError(msg)
+            x = adata_comp.layers[layer]
+        else:
+            if use_raw and adata.raw is not None:
+                adata_comp = adata.raw
+            x = adata_comp.X
+        raise_not_implemented_error_if_backed_type(x, "rank_genes_groups")
+        if isinstance(x, HasArrayNamespace) and not isinstance(x, np.ndarray):
+            x = np.asarray(x)
+
+        # for correct getnnz calculation
+        if isinstance(x, CSBase):
+            x.eliminate_zeros()
+        return adata_comp, x
 
     def _basic_stats(
         self, *, exponentiate_values: bool = False, need_var: bool = False
@@ -365,7 +443,14 @@ class _RankGenes:
                 index=pd.RangeIndex(len(codes)).astype(str),
             ),
         )
-        out = aggregate(agg_adata, by=obs_acc("_g"), func=funcs, dof=1)
+        # we fill dense arrays below, so don’t let `count_nonzero` stay sparse
+        out = aggregate(
+            agg_adata,
+            by=dim_acc("_g", dim="obs"),
+            func=funcs,
+            dof=1,
+            keep_sparse=False,
+        )
         idx = out.obs_names.astype(int).to_numpy()
         mean[idx] = np.asarray(out.layers["mean"])
         if need_var:
@@ -453,7 +538,7 @@ class _RankGenes:
 
     def t_test(
         self, method: Literal["t-test", "t-test_overestim_var"]
-    ) -> Generator[_TestResult, None, None]:
+    ) -> Generator[_TestResult]:
         from scipy import stats
 
         for group_index, (mask_obs, mean_group, var_group) in enumerate(
@@ -502,7 +587,7 @@ class _RankGenes:
 
             yield group_index, scores, pvals
 
-    def wilcoxon(self, *, tie_correct: bool) -> Generator[_TestResult, None, None]:
+    def wilcoxon(self, *, tie_correct: bool) -> Generator[_TestResult]:
         from scipy import stats
 
         n_genes = self.X.shape[1]
@@ -579,7 +664,7 @@ class _RankGenes:
 
                 yield group_index, scores[group_index], pvals
 
-    def logreg(self, **kwds) -> Generator[_TestResult, None, None]:
+    def logreg(self, **kwds) -> Generator[_TestResult]:
         # if reference is not set, then the groups listed will be compared to the rest
         # if reference is set, then the groups listed will be compared only to the other groups listed
         from sklearn.linear_model import LogisticRegression
@@ -610,7 +695,7 @@ class _RankGenes:
             if len(self.groups_order) <= 2:
                 break
 
-    def illico(self, *, tie_correct: bool) -> Generator[_TestResult, None, None]:
+    def illico(self, *, tie_correct: bool) -> Generator[_TestResult]:
         from illico import asymptotic_wilcoxon
 
         adata = AnnData(
@@ -653,8 +738,12 @@ class _RankGenes:
     ) -> None:
         generate_test_results = None
         if method in {"t-test", "t-test_overestim_var"}:
-            self._basic_stats(exponentiate_values=not mean_in_log_space, need_var=True)
-            generate_test_results = self.t_test(method)
+            # The test always runs on the (log-transformed) values in `X`;
+            # `mean_in_log_space` only selects how the fold change is computed.
+            self._basic_stats(exponentiate_values=False, need_var=True)
+            generate_test_results = list(self.t_test(method))
+            if not mean_in_log_space:
+                self._basic_stats(exponentiate_values=True)
         elif "wilcoxon" in method:
             generate_test_results = (
                 self.illico(tie_correct=tie_correct)
@@ -673,6 +762,35 @@ class _RankGenes:
             rankby_abs=rankby_abs,
             mean_in_log_space=mean_in_log_space,
         )
+
+    def to_uns(self) -> dict[str, Any]:
+        """Convert the computed statistics to the format stored in `.uns`."""
+        res: dict[str, Any] = {}
+        if self.pts is not None:
+            groups_names = [str(name) for name in self.groups_order]
+            res["pts"] = pd.DataFrame(
+                self.pts.T, index=self.var_names, columns=groups_names
+            )
+        if self.pts_rest is not None:
+            res["pts_rest"] = pd.DataFrame(
+                self.pts_rest.T, index=self.var_names, columns=groups_names
+            )
+
+        self.stats.columns = self.stats.columns.swaplevel()
+
+        dtypes = {
+            "names": "O",
+            "scores": "float32",
+            "logfoldchanges": "float32",
+            "pvals": "float64",
+            "pvals_adj": "float64",
+        }
+
+        for col in self.stats.columns.levels[0]:
+            res[col] = self.stats[col].to_records(
+                index=False, column_dtypes=dtypes[col]
+            )
+        return res
 
 
 def _build_stats_dataframe(
@@ -740,30 +858,66 @@ def _build_stats_dataframe(
     return df
 
 
-def rank_genes_groups(  # noqa: PLR0912, PLR0913, PLR0915
-    adata: AnnData,
-    groupby: str,
-    *,
-    mask_var: NDArray[np.bool] | str | None | Default = Default(
-        preset=("rank_genes_groups", "mask_var")
+def _resolve_method(method: DETest | Default | None) -> DETest:
+    # If scanpy presets are used for v2, use illico - prevents the presets from showing the `wilcoxon_illico` method and allows us to silently replace `wilcoxon`'s implementation.
+    if method is None or isinstance(method, Default):
+        method = settings.preset.rank_genes_groups.method
+        if settings.preset is Preset.ScanpyV2Preview:
+            method = "wilcoxon_illico"
+    # Otherwise, nudge people to use the presets.
+    elif "illico" in method:
+        msg = (
+            "`wilcoxon_illico` flavor will be removed in scanpy 2.0 and be simply the new `wilcoxon` implementation."
+            "To remove theis warning, you can locally do `with sc.settings.override(preset=sc.Preset.ScanpyV2Preview)`."
+        )
+        warn(msg, DeprecationWarning)
+    return method
+
+
+@_doc_params(
+    mask=doc_mask("Select subset of genes to use in statistical tests.", dim="var"),
+    use=doc_use(
+        "Which matrix to perform tests on.", legacy=("layer",), layers_only=True
     ),
+    out=doc_out_key(
+        "the results",
+        default="`.uns['rank_genes_groups']`",
+        key_added=(
+            "Name of the :attr:`~anndata.AnnData.uns` entry to write to instead "
+            "(until there are `.uns` accessors)."
+        ),
+    ),
+)
+@deprecated_arg("mask_var", Deprecation("1.13.0", "Use `mask` instead."))
+@deprecated_arg("layer", Deprecation("1.13.0", "Use `use` instead."))
+@deprecated_arg("use_raw", DEPR_RAW)
+@deprecated_copy
+def rank_genes_groups(  # noqa: PLR0913
+    adata: AnnData,
+    groupby: AdRef | str,
+    *,
+    mask: Mask | None = None,
     use_raw: bool | None = None,
     groups: Literal["all"] | Iterable[str] = "all",
     reference: str = "rest",
     n_genes: int | None = None,
     rankby_abs: bool = False,
     pts: bool = False,
-    key_added: str | None = None,
-    copy: bool = False,
     method: DETest | Default = Default(preset=("rank_genes_groups", "method")),
     corr_method: _CorrMethod = "benjamini-hochberg",
-    tie_correct: bool = False,
-    layer: str | None = None,
+    tie_correct: bool | Default = Default(preset=("rank_genes_groups", "tie_correct")),
+    use: LayerAcc | str | None = None,
     mean_in_log_space: bool | Default = Default(
         preset=("rank_genes_groups", "mean_in_log_space")
     ),
+    out: bool = False,
+    key_added: str | None = None,
+    # deprecated
+    layer: str | None = None,
+    mask_var: Mask | None = None,
+    copy: bool = False,
     **kwds,
-) -> AnnData | None:
+) -> AnnData | dict[str, Any] | None:
     r"""Rank genes for characterizing groups.
 
     Expects logarithmized data.
@@ -784,13 +938,13 @@ def rank_genes_groups(  # noqa: PLR0912, PLR0913, PLR0915
     adata
         Annotated data matrix.
     groupby
-        The key of the observations grouping to consider.
-    mask_var
-        Select subset of genes to use in statistical tests.
+        The observations grouping to consider.
+        Given by a reference like `A.obs['leiden']`, or by column name
+        (:class:`str`\ s are :meth:`~anndata.acc.AdAcc.resolve`\ d with :attr:`~scanpy.Preset.ScanpyV2Preview`).
+    {mask}
     use_raw
         Use `raw` attribute of `adata` if present. The default behavior is to use `raw` if present.
-    layer
-        Key from `adata.layers` whose value will be used to perform tests on.
+    {use}
     groups
         Subset of groups, e.g. [`'g1'`, `'g2'`, `'g3'`], to which comparison
         shall be restricted, or `'all'` (default), for all groups. Note that if
@@ -821,13 +975,9 @@ def rank_genes_groups(  # noqa: PLR0912, PLR0913, PLR0915
         score. The returned scores are never the absolute values.
     pts
         Compute the fraction of cells expressing the genes.
-    key_added
-        The key in `adata.uns` information is saved to.
-    copy
-        Whether to copy `adata` or modify it inplace.
     mean_in_log_space
-        Whether to do :math:`\log(\operatorname{mean}(e^x))` (`False`)
-        or :math:`\log(e^{\operatorname{mean}(x)})` (`True`).
+        Whether to do :math:`\log(\operatorname{{mean}}(e^x))` (`False`)
+        or :math:`\log(e^{{\operatorname{{mean}}(x)}})` (`True`).
         The former is accurate, while the latter is a faster approximation
         that underestimates this accurate result in the presence of many outliers.
     kwds
@@ -836,10 +986,13 @@ def rank_genes_groups(  # noqa: PLR0912, PLR0913, PLR0915
         For instance, you can pass `penalty='l1'` to try to come up with a
         minimal set of genes that are good predictors (sparse solution meaning
         few non-zero fitted coefficients).
+    {out}
+    copy
+        Whether to copy `adata` or modify it inplace.
 
     Returns
     -------
-    Returns `None` if `copy=False`, else returns an `AnnData` object. Sets the following fields:
+    Returns the results as a :class:`dict` if `out=True`, else `None`. Sets the following fields:
 
     `adata.uns['rank_genes_groups' | key_added]['names']` : structured :class:`numpy.ndarray` (dtype `object`)
         Structured array to be indexed by group id storing the gene
@@ -878,30 +1031,28 @@ def rank_genes_groups(  # noqa: PLR0912, PLR0913, PLR0915
     >>> sc.pl.rank_genes_groups(adata)
 
     """
-    if isinstance(mask_var, Default):
-        mask_var = settings.preset.rank_genes_groups.mask_var
+    key = _out_key(
+        out,
+        key_added,
+        kind="uns",
+        default="rank_genes_groups",
+    )
+    groupby = _obs_col(groupby, param="groupby")
+    if use is not None:
+        use = _resolve_layer(use)
+    mask = _mask_arg(mask, mask_var, dim="var")
     if isinstance(mean_in_log_space, Default):
         mean_in_log_space = settings.preset.rank_genes_groups.mean_in_log_space
-    # If scanpy presets are used for v2, use illico - prevents the presets from showing the `wilcoxon_illico` method and allows us to silently replace `wilcoxon`'s implementation.
-    if method is None or isinstance(method, Default):
-        method = settings.preset.rank_genes_groups.method
-        if settings.preset is Preset.ScanpyV2Preview:
-            method = "wilcoxon_illico"
-    # Otherwise, nudge people to use the presets.
-    elif "illico" in method:
-        msg = (
-            "`wilcoxon_illico` flavor will be removed in scanpy 2.0 and be simply the new `wilcoxon` implementation."
-            "To remove theis warning, you can locally do `with sc.settings.override(preset=sc.Preset.ScanpyV2Preview)`."
-        )
-        warn(msg, DeprecationWarning)
+    if isinstance(tie_correct, Default):
+        tie_correct = settings.preset.rank_genes_groups.tie_correct
+    method = _resolve_method(method)
 
-    mask_var = _check_mask(adata, mask_var, "var")
+    mask_var = _check_mask(adata, mask, "var")
 
-    if use_raw is None:
-        use_raw = adata.raw is not None
-    elif use_raw is True and adata.raw is None:
+    if use_raw is True and adata.raw is None:
         msg = "Received `use_raw=True`, but `adata.raw` is empty."
         raise ValueError(msg)
+    use_raw = check_use_raw(adata, use_raw, use=use, layer=layer)
 
     if "only_positive" in kwds:
         rankby_abs = not kwds.pop("only_positive")  # backwards compat
@@ -915,45 +1066,25 @@ def rank_genes_groups(  # noqa: PLR0912, PLR0913, PLR0915
     if corr_method not in avail_corr:
         msg = f"Correction method must be one of {avail_corr}."
         raise ValueError(msg)
-
-    adata = adata.copy() if copy else adata
     _utils.sanitize_anndata(adata)
-    # for clarity, rename variable
-    if groups == "all":
-        groups_order = "all"
-    elif isinstance(groups, str | int):
-        msg = "Specify a sequence of groups"
-        raise ValueError(msg)
-    else:
-        groups_order = list(groups)
-        if isinstance(groups_order[0], int):
-            groups_order = [str(n) for n in groups_order]
-        if reference != "rest" and reference not in set(groups_order):
-            groups_order += [reference]
-    if reference != "rest" and reference not in adata.obs[groupby].cat.categories:
-        cats = adata.obs[groupby].cat.categories.tolist()
-        msg = f"reference = {reference} needs to be one of groupby = {cats}."
-        raise ValueError(msg)
-
-    if key_added is None:
-        key_added = "rank_genes_groups"
-    adata.uns[key_added] = {}
-    adata.uns[key_added]["params"] = dict(
+    res: dict[str, Any] = {}
+    res["params"] = dict(
         groupby=groupby,
         reference=reference,
         method=method,
         use_raw=use_raw,
-        layer=layer,
+        **dict(layer=layer) | _use_to_uns(use, rep=False),
         corr_method=corr_method,
     )
 
     test_obj = _RankGenes(
         adata,
-        groups_order,
+        groups,
         groupby,
         mask_var=mask_var,
         reference=reference,
         use_raw=use_raw,
+        use=use,
         layer=layer,
         comp_pts=pts,
     )
@@ -985,36 +1116,17 @@ def rank_genes_groups(  # noqa: PLR0912, PLR0913, PLR0915
             **kwds,
         )
 
-    if test_obj.pts is not None:
-        groups_names = [str(name) for name in test_obj.groups_order]
-        adata.uns[key_added]["pts"] = pd.DataFrame(
-            test_obj.pts.T, index=test_obj.var_names, columns=groups_names
-        )
-    if test_obj.pts_rest is not None:
-        adata.uns[key_added]["pts_rest"] = pd.DataFrame(
-            test_obj.pts_rest.T, index=test_obj.var_names, columns=groups_names
-        )
+    res |= test_obj.to_uns()
 
-    test_obj.stats.columns = test_obj.stats.columns.swaplevel()
-
-    dtypes = {
-        "names": "O",
-        "scores": "float32",
-        "logfoldchanges": "float32",
-        "pvals": "float64",
-        "pvals_adj": "float64",
-    }
-
-    for col in test_obj.stats.columns.levels[0]:
-        adata.uns[key_added][col] = test_obj.stats[col].to_records(
-            index=False, column_dtypes=dtypes[col]
-        )
-
+    if key is True:
+        logg.info("    finished", time=start)
+        return res
+    adata.uns[key] = res
     logg.info(
         "    finished",
         time=start,
         deep=(
-            f"added to `.uns[{key_added!r}]`\n"
+            f"added to `.uns[{key!r}]`\n"
             "    'names', sorted np.recarray to be indexed by group ids\n"
             "    'scores', sorted np.recarray to be indexed by group ids\n"
             + (
@@ -1026,7 +1138,7 @@ def rank_genes_groups(  # noqa: PLR0912, PLR0913, PLR0915
             )
         ),
     )
-    return adata if copy else None
+    return None
 
 
 def _calc_frac(x: NDArray[np.number] | CSBase, /) -> NDArray[np.float64]:
@@ -1036,19 +1148,75 @@ def _calc_frac(x: NDArray[np.number] | CSBase, /) -> NDArray[np.float64]:
     return n_nonzero / x.shape[0]
 
 
-def filter_rank_genes_groups(  # noqa: PLR0912
+def _get_var_idx(
+    adata: AnnData,
+    var_names: pd.api.extensions.ExtensionArray,
+    *,
+    key: str,
+    group: str,
+    use_raw: bool,
+) -> NDArray[np.intp]:
+    """Get positions of ranked genes, raising if any are missing (see #1487).
+
+    `get_indexer` returns -1 for missing names, which would silently select
+    the last gene. `var_names` must not contain NaN (see `_expand`).
+    """
+    var_idx = (adata.raw if use_raw else adata).var_names.get_indexer(var_names)
+    if not (missing := var_idx < 0).any():
+        return var_idx
+    msg = (
+        f"Genes {list(var_names[missing][:5])!r} from `adata.uns[{key!r}]` "
+        f"(group {group!r}) are not in `adata{'.raw' if use_raw else ''}.var_names`. "
+        "Were genes removed after `rank_genes_groups`, or was it run with a different "
+        "`use_raw` or layer? Rerun `rank_genes_groups` on this object, or pass the "
+        "same `use_raw` / `use` it was run with."
+    )
+    raise KeyError(msg)
+
+
+def _expand(
+    values: NDArray[np.number], present: NDArray[np.bool]
+) -> NDArray[np.floating]:
+    """Put `values` at the `present` positions and NaN elsewhere.
+
+    NaN names (from an already filtered result) get NaN, so they stay filtered out.
+    """
+    out = np.full(len(present), np.nan)
+    out[present] = values
+    return out
+
+
+@_doc_params(
+    use=doc_use(
+        "Which matrix to compute fractions and fold changes from. "
+        "Defaults to `A.X` (or `adata.raw`, see `use_raw`).",
+        legacy=(),
+        layers_only=True,
+    ),
+    out=doc_out_key(
+        "the filtered results",
+        default="`.uns['rank_genes_groups_filtered']`",
+        key_added=(
+            "Name of the :attr:`~anndata.AnnData.uns` entry to write to instead "
+            "(until there are `.uns` accessors)."
+        ),
+    ),
+)
+@deprecated_arg("use_raw", DEPR_RAW)
+def filter_rank_genes_groups(  # noqa: PLR0913
     adata: AnnData,
     *,
     key: str | None = None,
-    groupby: str | None = None,
-    layer: str | None = None,
+    groupby: AdRef | str | None = None,
+    use: LayerAcc | str | None = None,
     use_raw: bool | None = None,
-    key_added: str = "rank_genes_groups_filtered",
     min_in_group_fraction: float = 0.25,
     min_fold_change: float = 1,
     max_out_group_fraction: float = 0.5,
     compare_abs: bool = False,
-) -> None:
+    out: bool = False,
+    key_added: str | None = None,
+) -> dict[str, Any] | None:
     """Filter out genes based on two criteria.
 
     1. log fold change and
@@ -1057,29 +1225,54 @@ def filter_rank_genes_groups(  # noqa: PLR0912
 
     See :func:`~scanpy.tl.rank_genes_groups`.
 
-    Results are stored in `adata.uns[key_added]`
-    (default: 'rank_genes_groups_filtered').
+    Results are stored in `adata.uns['rank_genes_groups_filtered']` (see `out`).
 
     To preserve the original structure of adata.uns['rank_genes_groups'],
     filtered genes are set to `NaN`.
 
+    The log2 fold changes and fractions of expressing cells are taken from
+    the :func:`~scanpy.tl.rank_genes_groups` results if they are stored there
+    (`'logfoldchanges'`, and `'pts'` and `'pts_rest'` if `pts=True` was passed),
+    `groupby`, `use_raw`, and the selected layer are the same as for that call,
+    and it compared each group to `reference='rest'`.
+    Otherwise, they are computed from the expression values,
+    comparing each group to all other cells.
+
     Parameters
     ----------
     adata
+        Annotated data matrix containing the results of
+        :func:`~scanpy.tl.rank_genes_groups`.
     key
+        The key in `adata.uns` where the results of
+        :func:`~scanpy.tl.rank_genes_groups` are stored (its `key_added`).
+        Defaults to `'rank_genes_groups'`.
     groupby
-    layer
+        The key of the observations grouping to consider.
+        Defaults to the one used for :func:`~scanpy.tl.rank_genes_groups`.
+    {use}
+        Unlike `use_raw`, it is not taken from the results.
     use_raw
-    key_added
+        Use `raw` attribute of `adata` when fractions or fold changes are computed.
+        Defaults to the value used for :func:`~scanpy.tl.rank_genes_groups`,
+        or to `False` if `use` is specified.
     min_in_group_fraction
+        Only keep genes expressed (i.e. with a non-zero value) in more than
+        this fraction of the cells in the group.
     min_fold_change
+        Only keep genes whose log2 fold change between the group and
+        all other cells is greater than this. See `compare_abs`.
     max_out_group_fraction
+        Only keep genes expressed in less than this fraction of the cells
+        outside the group.
     compare_abs
         If `True`, compare absolute values of log fold change with `min_fold_change`.
+    {out}
 
     Returns
     -------
     Same output as :func:`scanpy.tl.rank_genes_groups` but with filtered genes names set to `nan`.
+    Returned as a :class:`dict` if `out=True`, else `None`.
 
     Examples
     --------
@@ -1093,21 +1286,29 @@ def filter_rank_genes_groups(  # noqa: PLR0912
     >>> sc.pl.rank_genes_groups_dotplot(adata, key="rank_genes_groups_filtered")
 
     """
-    if key is None:
-        key = "rank_genes_groups"
-
+    key_out = _out_key(
+        out,
+        key_added,
+        kind="uns",
+        default="rank_genes_groups_filtered",
+    )
+    key = "rank_genes_groups" if key is None else key
+    groupby = _obs_col(groupby, param="groupby")
     if groupby is None:
         groupby = adata.uns[key]["params"]["groupby"]
 
+    use = _resolve_layer(use)
     if use_raw is None:
-        use_raw = adata.uns[key]["params"]["use_raw"] if layer is None else False
+        use_raw = adata.uns[key]["params"]["use_raw"] if use is None else False
 
-    x = _get_arr(adata, use_raw=use_raw, layer=layer)
+    x = _get_arr(adata, use, use_raw=use_raw)
 
     same_params = (
         adata.uns[key]["params"]["groupby"] == groupby
         and adata.uns[key]["params"]["reference"] == "rest"
         and adata.uns[key]["params"]["use_raw"] == use_raw
+        and adata.uns[key]["params"].get("layer")
+        == _use_to_uns(use, rep=False).get("layer")
     )
 
     use_logfolds = same_params and "logfoldchanges" in adata.uns[key]
@@ -1135,11 +1336,7 @@ def filter_rank_genes_groups(  # noqa: PLR0912
             columns=gene_names.columns,
             index=gene_names.index,
         )
-
-        if (base := adata.uns.get("log1p", {}).get("base")) is not None:
-            expm1_func = lambda x: np.expm1(x * np.log(base))
-        else:
-            expm1_func = np.expm1
+        expm1_func = _expm1_func(adata)
 
     logg.info(
         f"Filtering genes using: "
@@ -1151,33 +1348,41 @@ def filter_rank_genes_groups(  # noqa: PLR0912
     for cluster in gene_names.columns:
         # iterate per column
         var_names = gene_names[cluster].array
+        # names are NaN where a previous filter removed them
+        present = pd.notna(var_names)
 
         if not use_logfolds or not use_fraction:
-            var_idx = (adata.raw if use_raw else adata).var_names.get_indexer(var_names)
-            sub_x = x[:, var_idx]
+            sub_x = x[
+                :,
+                _get_var_idx(
+                    adata, var_names[present], key=key, group=cluster, use_raw=use_raw
+                ),
+            ]
             in_group = (adata.obs[groupby] == cluster).to_numpy()
             x_in = sub_x[in_group]
             x_out = sub_x[~in_group]
 
         if use_fraction:
-            fraction_in_cluster_matrix.loc[:, cluster] = (
-                adata.uns[key]["pts"][cluster].loc[var_names].array
-            )
-            fraction_out_cluster_matrix.loc[:, cluster] = (
-                adata.uns[key]["pts_rest"][cluster].loc[var_names].array
+            frac_in, frac_out = (
+                adata.uns[key][k][cluster].loc[var_names[present]]
+                for k in ("pts", "pts_rest")
             )
         else:
-            fraction_in_cluster_matrix.loc[:, cluster] = _calc_frac(x_in)
-            fraction_out_cluster_matrix.loc[:, cluster] = _calc_frac(x_out)
+            frac_in, frac_out = _calc_frac(x_in), _calc_frac(x_out)
+        fraction_in_cluster_matrix.loc[:, cluster] = _expand(frac_in, present)
+        fraction_out_cluster_matrix.loc[:, cluster] = _expand(frac_out, present)
 
         if not use_logfolds:
             # compute mean value
             mean_in_cluster = np.ravel(x_in.mean(0))
             mean_out_cluster = np.ravel(x_out.mean(0))
             # compute fold change
-            fold_change_matrix.loc[:, cluster] = np.log2(
-                (expm1_func(mean_in_cluster) + 1e-9)
-                / (expm1_func(mean_out_cluster) + 1e-9)
+            fold_change_matrix.loc[:, cluster] = _expand(
+                np.log2(
+                    (expm1_func(mean_in_cluster) + 1e-9)
+                    / (expm1_func(mean_out_cluster) + 1e-9)
+                ),
+                present,
             )
 
     if compare_abs:
@@ -1188,6 +1393,9 @@ def filter_rank_genes_groups(  # noqa: PLR0912
         & (fraction_out_cluster_matrix < max_out_group_fraction)
         & (fold_change_matrix > min_fold_change)
     ]
-    # create new structured array using 'key_added'.
-    adata.uns[key_added] = adata.uns[key].copy()
-    adata.uns[key_added]["names"] = gene_names.to_records(index=False)
+    res = adata.uns[key].copy()
+    res["names"] = gene_names.to_records(index=False)
+    if key_out is True:
+        return res
+    adata.uns[key_out] = res
+    return None

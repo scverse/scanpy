@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import inspect
+import sys
 from collections.abc import Collection
 from functools import partial, reduce, update_wrapper
-from types import MappingProxyType
 from typing import TYPE_CHECKING, assert_never, overload
+
+if sys.version_info < (3, 15):
+    from types import MappingProxyType as frozendict  # noqa: N813
 
 import holoviews as hv
 import numpy as np
@@ -24,7 +27,6 @@ if TYPE_CHECKING:
 
     from anndata import AnnData
     from anndata.acc import LayerAcc, MultiAcc
-    from holoviews.plotting.plot import GenericElementPlot
     from pandas.api.extensions import ExtensionArray
 
     # TODO: export in scanpy: https://github.com/scverse/scanpy/issues/3826
@@ -57,7 +59,9 @@ def scatter(
 
     Basically just
 
-    >>> hv.Scatter(adata, kdims[0], [kdims[1], *vdims]).opts(aspect="square", ...)
+    ..  code-block:: python
+
+        hv.Scatter(adata, kdims[0], [kdims[1], *vdims]).opts(aspect="square", ...)
 
     If ``color`` is set, it’s both added to ``vdims`` and in ``.opts(color=...)``.
 
@@ -180,7 +184,9 @@ def heatmap(
 
     Basically just
 
-    >>> hv.HeatMap(adata, [A.obs.index, A.var.index], [base[:, :], *vdims]).opts(...)
+    ..  code-block:: python
+
+        hv.HeatMap(adata, [A.obs.index, A.var.index], [base[:, :], *vdims]).opts(...)
 
     Set ``base`` to e.g. ``A`` or ``A.layers[key]``,
     and ``transpose=True`` to switch the order of the dims.
@@ -188,7 +194,9 @@ def heatmap(
     If ``add_dendrogram`` is True, the dendrogram is added.
     Call it directly to customize the dendrogram:
 
-    >>> hv.operation.dendrogram(heatmap, adjoint_dims=..., main_dim=base[:, :])
+    ..  code-block:: python
+
+        hv.operation.dendrogram(heatmap, adjoint_dims=..., main_dim=base[:, :])
 
     Parameters
     ----------
@@ -307,7 +315,7 @@ def tracksplot(
             xlabel="",
             ylabel=vdim.label,
             title="",
-            show_legend=False,  # TODO: switch to below impl after fixing https://github.com/holoviz/holoviews/issues/5438
+            show_legend=False,  # TODO: switch to below impl once it works, see its docstring
             aspect=2 * len(vdims),
         )
         for vdim in vdims
@@ -328,22 +336,17 @@ def _tracksplot2(
 ) -> hv.GridSpace:
     """Tracksplot variant. Faster but Gridspace is generally buggy.
 
-    We can switch after <https://github.com/holoviz/holoviews/issues/5438> is fixed.
+    Needs holoviews>=1.24 (<https://github.com/holoviz/holoviews/pull/7003> aligns axes),
+    but still blocked on:
+
+    - <https://github.com/holoviz/holoviews/issues/7142>: the bokeh legend is clipped to the top-right plot
+    - <https://github.com/holoviz/holoviews/issues/7143>: the outer-axis figures become visible
+      when ``panel_material_ui``'s ``MaterialDesign`` is active, which hv-anndata enables
     """
     if kdim is None:
         [dim] = {dim for vdim in vdims for dim in vdim.dims}
         kdim = getattr(A, dim).index
     more_vdims = [] if color is None else [color]
-
-    _shared = {}
-
-    def link_x(plot, element):
-        """Work around <https://github.com/holoviz/holoviews/issues/6948>."""
-        fig = plot.state
-        if "x_range" not in _shared:
-            _shared["x_range"] = fig.x_range
-        else:
-            fig.x_range = _shared["x_range"]
 
     return (
         hv
@@ -359,7 +362,6 @@ def _tracksplot2(
         .opts(show_legend=True, xaxis=None)
         # .opts(hv.opts.Curve(aspect=2 * len(vdims)))
         .opts(hv.opts.GridSpace(plot_size=(300, 20)))
-        .opts(hv.opts.NdOverlay(hooks=[link_x]))
     )
 
 
@@ -411,11 +413,15 @@ def violin(
 
     If ``vdims`` is an ``AdDim``, a single violin is returned:
 
-    >>> hv.Violin(adata, kdims, [vdims, color]).opts(violin_fill_color=color, ...)
+    ..  code-block:: python
+
+        hv.Violin(adata, kdims, [vdims, color]).opts(violin_fill_color=color, ...)
 
     If either ``vdims`` or ``color`` is a collection (not both), a layout is returned:
 
-    >>> hv.Layout([violin(adata, kdims, vdim, ...) for vdim in vdims]).opts(...)
+    ..  code-block:: python
+
+        hv.Layout([violin(adata, kdims, vdim, ...) for vdim in vdims]).opts(...)
 
     If both are collections, a 2D :class:`~holoviews.NdLayout` grid is returned,
     one violin per ``(vdim, color)`` combination.
@@ -573,11 +579,10 @@ def dotplot(
     /,
     group_by: AdDim,
     *,
-    funcs: Mapping[str, AggType] = MappingProxyType(
-        dict(color="mean", size="count_nonzero")
-    ),
+    funcs: Mapping[str, AggType] = frozendict(dict(color="mean", size="count_nonzero")),
+    use: LayerAcc | MultiAcc | str | None = None,
 ) -> hv.Points:
-    """Dot plot of marker expression per group.
+    r"""Dot plot of marker expression per group.
 
     For each group/marker combination,
     calculate all `funcs` and map them to a :class:`~holoviews.Points` object’s `opts`.
@@ -597,6 +602,10 @@ def dotplot(
         The groupby expression.
     funcs
         The aggregation functions.
+    use
+        The data to aggregate, e.g. `A.layers['counts']`.
+        :class:`str`\ s are :meth:`~anndata.acc.AdAcc.resolve`\ d, e.g. `'layers.counts'`.
+        Uses `.X` by default.
 
     Returns
     -------
@@ -617,7 +626,7 @@ def dotplot(
         sc.pl.dotplot(adata[:, markers], A.obs["bulk_labels"])
 
     """
-    stats_wide = sc.get.aggregate(adata, group_by, funcs.values())
+    stats_wide = sc.get.aggregate(adata, group_by, funcs.values(), use=use)
     stats_long = reduce(
         pd.merge,
         (
@@ -635,7 +644,7 @@ def dotplot(
         opts.update(_supported_opts(hv.Points, s=area, size=area**0.5).options)
 
     return hv.Points(stats_long, ["group", "marker"], list(funcs.values())).opts(
-        xrotation=30, hooks=[_anchor_rotated_xticks], **opts
+        xrotation=30, **opts
     )
 
 
@@ -687,19 +696,16 @@ def matrixplot(
         )
 
     """
-    agg = sc.get.aggregate(adata, group_by, func, acc=data)
+    agg = sc.get.aggregate(adata, group_by, func, use=data)
     agg.var["totals"] = stats.sum(agg.layers[func], axis=0)
     heatmap = hv.HeatMap(
         agg,
         [A.obs.index, A.var.index],
         [A.layers[func][:, :]],
-    ).opts(xrotation=30, hooks=[_anchor_rotated_xticks])
+    ).opts(xrotation=30)
     if not add_totals:
         return _add_hover(heatmap)
-    bars = hv.Bars(agg, A.var.index, A.var["totals"]).opts(
-        yticks=0,
-        xlabel="",  # TODO: holoviews issue
-    )
+    bars = hv.Bars(agg, A.var.index, A.var["totals"]).opts(yticks=0)
     return hv.AdjointLayout([_add_hover(heatmap), _add_hover(bars)])
 
 
@@ -730,20 +736,6 @@ def _facet[D: hv.core.dimension.Dimensioned](
 ) -> hv.Layout:
     """Facet a plot over multiple ``color`` dimensions into a `hv.Layout`."""
     return hv.Layout([plot(c).opts(title=c.label) for c in dims]).opts(axiswise=True)
-
-
-def _anchor_rotated_xticks(
-    plot: GenericElementPlot, element: hv.core.dimension.Dimensioned
-) -> None:
-    """Workaround for <https://github.com/holoviz/holoviews/issues/6967>."""
-    from matplotlib.axes import Axes
-
-    ax = plot.handles.get("axis")
-    if not isinstance(ax, Axes):
-        return
-    for label in ax.get_xticklabels():
-        if label.get_rotation():
-            label.set(ha="right", rotation_mode="anchor")
 
 
 def _get_categories(

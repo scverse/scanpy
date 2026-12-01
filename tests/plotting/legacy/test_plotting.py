@@ -3,7 +3,6 @@ from __future__ import annotations
 import warnings
 from functools import partial
 from itertools import chain, combinations, repeat
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import matplotlib as mpl
@@ -12,13 +11,13 @@ import numpy as np
 import pandas as pd
 import pytest
 import seaborn as sns
-from anndata import AnnData
+from anndata import AnnData, read_h5ad
 from matplotlib.testing.compare import compare_images
-from packaging.version import Version
+from scipy import sparse
 
 import scanpy as sc
-from scanpy._compat import pkg_version
-from testing.scanpy._helpers import image_root
+from scanpy._compat import CSBase, DaskArray, pkg_version
+from scanpy.plotting.legacy._anndata import _prepare_dataframe
 from testing.scanpy._helpers.data import (
     krumsiek11,
     pbmc3k,
@@ -27,30 +26,22 @@ from testing.scanpy._helpers.data import (
 )
 from testing.scanpy._pytest import context
 from testing.scanpy._pytest.marks import needs
-from testing.scanpy._pytest.params import param_with
+from testing.scanpy._pytest.params import ARRAY_TYPES, param_with
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from contextlib import ExitStack
+    from pathlib import Path
     from typing import Any, Literal
 
     from matplotlib.axes import Axes
 
+# With pandas 3.0, seaborn assigns `hue` palette colors to the wrong violins.
+SEABORN_PANDAS30_XFAIL = pkg_version("pandas").release[:2] == (3, 0)
 
-HERE: Path = Path(__file__).parent
-ROOT = image_root(HERE / "_images")
-
-# The matplotlib>=3.11 reference images were captured with pandas 3,
-# so they already reflect seaborn’s broken pandas-3 violin plot rendering;
-# the matplotlib<3.11 set (rendered before pandas 3 was released) still needs the xfail.
-# See https://github.com/scverse/scanpy/pull/3929#issuecomment-3685784980
-SEABORN_PANDAS3_XFAIL = pkg_version("pandas").major >= 3 and pkg_version(
-    "matplotlib"
-) < Version("3.11")
-
-xfail_seaborn_pandas3 = (
-    [pytest.mark.xfail(reason="seaborn violin plot is incompatible with pandas 3")]
-    if SEABORN_PANDAS3_XFAIL
+xfail_seaborn_pandas30 = (
+    [pytest.mark.xfail(reason="seaborn violin hue colors are wrong with pandas 3.0")]
+    if SEABORN_PANDAS30_XFAIL
     else []
 )
 
@@ -61,9 +52,7 @@ xfail_seaborn_pandas3 = (
 
 @pytest.mark.parametrize("col", [None, "symb"])
 @pytest.mark.parametrize("layer", [None, "layer_name"])
-def test_highest_expr_genes(image_comparer, col, layer):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=5)
-
+def test_highest_expr_genes(plot_cmp, col, layer):
     adata = pbmc3k()
     if layer is not None:
         adata.layers[layer] = adata.X
@@ -73,7 +62,7 @@ def test_highest_expr_genes(image_comparer, col, layer):
 
     sc.pl.highest_expr_genes(adata, 20, gene_symbols=col, layer=layer, show=False)
 
-    save_and_compare_images("highest_expr_genes")
+    plot_cmp("highest_expr_genes", tol=5)
 
 
 @needs.leidenalg
@@ -108,26 +97,23 @@ def test_highest_expr_genes(image_comparer, col, layer):
         ),
     ],
 )
-def test_heatmap(image_comparer, params: dict[str, Any], key: str) -> None:
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_heatmap(plot_cmp, params: dict[str, Any], key: str) -> None:
     adata = krumsiek11()
     adata.obs["numeric_value"] = adata.X[:, 0]
     adata.layers["test"] = -1 * adata.X.copy()
 
     params = dict(groupby="cell_type", dendrogram=True) | params
     sc.pl.heatmap(adata, adata.var_names, **params, use_raw=False, show=False)
-    save_and_compare_images(key)
+    plot_cmp(key)
 
 
+@needs.anndata_acc
 @needs.leidenalg
-def test_heatmap_var_as_dict(image_comparer) -> None:
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_heatmap_var_as_dict(plot_cmp) -> None:
     pbmc = pbmc68k_reduced()
     sc.tl.leiden(
         pbmc,
-        key_added="clusters",
+        out="obs.clusters",
         resolution=0.5,
         flavor="igraph",
         n_iterations=2,
@@ -153,15 +139,13 @@ def test_heatmap_var_as_dict(image_comparer) -> None:
         swap_axes=True,
         show=False,
     )
-    save_and_compare_images("heatmap_var_as_dict")
+    plot_cmp("heatmap_var_as_dict")
 
 
 @needs.leidenalg
 @pytest.mark.parametrize("swap_axes", [True, False], ids=["swap_axes", "default"])
-def test_heatmap_alignment(*, image_comparer, swap_axes: bool) -> None:
+def test_heatmap_alignment(*, plot_cmp, swap_axes: bool) -> None:
     """Test that plot elements are well aligned."""
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
     a = AnnData(
         np.array([[0, 0.3, 0.5], [1, 1.3, 1.5], [2, 2.3, 2.5]]),
         obs={"foo": ["a", "b", "c"]},
@@ -176,19 +160,17 @@ def test_heatmap_alignment(*, image_comparer, swap_axes: bool) -> None:
         figsize=(4, 4),
         show=False,
     )
-    save_and_compare_images(f"heatmap_small{'_swap' if swap_axes else ''}_alignment")
+    plot_cmp(f"heatmap_small{'_swap' if swap_axes else ''}_alignment")
 
 
 @pytest.mark.parametrize(
     ("obs_keys", "name"),
     [(None, "clustermap"), ("cell_type", "clustermap_withcolor")],
 )
-def test_clustermap(image_comparer, obs_keys, name):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_clustermap(plot_cmp, obs_keys, name):
     adata = krumsiek11()
     sc.pl.clustermap(adata, obs_keys, show=False)
-    save_and_compare_images(name)
+    plot_cmp(name)
 
 
 params_dotplot_matrixplot_stacked_violin = [
@@ -302,8 +284,6 @@ params_dotplot_matrixplot_stacked_violin = [
             dendrogram=True,
         ),
         id="stacked_violin",
-        # https://github.com/scverse/scanpy/pull/3929#issuecomment-3685784980
-        marks=xfail_seaborn_pandas3,
     ),
     pytest.param(
         partial(
@@ -315,8 +295,6 @@ params_dotplot_matrixplot_stacked_violin = [
             title='scale var, layer="test"',
         ),
         id="stacked_violin_std_scale_var_dict",
-        # https://github.com/scverse/scanpy/pull/3929#issuecomment-3685784980
-        marks=xfail_seaborn_pandas3,
     ),
     pytest.param(
         partial(
@@ -330,7 +308,7 @@ params_dotplot_matrixplot_stacked_violin = [
         ),
         id="stacked_violin_std_scale_group",
         # https://github.com/scverse/scanpy/pull/3929#issuecomment-3685784980
-        marks=xfail_seaborn_pandas3,
+        marks=xfail_seaborn_pandas30,
     ),
     pytest.param(
         partial(
@@ -342,8 +320,6 @@ params_dotplot_matrixplot_stacked_violin = [
             figsize=(8, 2.5),
         ),
         id="stacked_violin_no_cat_obs",
-        # https://github.com/scverse/scanpy/pull/3929#issuecomment-3685784980
-        marks=xfail_seaborn_pandas3,
     ),
 ]
 
@@ -356,10 +332,8 @@ params_dotplot_matrixplot_stacked_violin = [
     ],
 )
 def test_dotplot_matrixplot_stacked_violin(
-    image_comparer, id: str, fn: Callable[[AnnData], None]
+    plot_cmp, id: str, fn: Callable[[AnnData], None]
 ) -> None:
-    save_and_compare_images = partial(image_comparer, ROOT, tol=5)
-
     adata = krumsiek11()
     adata.obs["numeric_column"] = adata.X[:, 0]
     adata.layers["test"] = -1 * adata.X.copy()
@@ -375,16 +349,14 @@ def test_dotplot_matrixplot_stacked_violin(
             "ignore", r"invalid value encountered in cast", RuntimeWarning
         )
         fn(adata, genes_dict if id.endswith("dict") else adata.var_names, show=False)
-    save_and_compare_images(id)
+    plot_cmp(id, tol=5)
 
 
 @pytest.mark.parametrize("swap_axes", [True, False], ids=["swap_axes", "default"])
 @pytest.mark.parametrize("standard_scale", ["var", "group", None])
 def test_dotplot_obj(
-    image_comparer, standard_scale: Literal["var", "group"] | None, *, swap_axes: bool
+    plot_cmp, standard_scale: Literal["var", "group"] | None, *, swap_axes: bool
 ):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=5)
-
     # test dotplot dot_min, dot_max, color_map, and var_groups
     pbmc = pbmc68k_reduced()
     genes = [
@@ -409,8 +381,9 @@ def test_dotplot_obj(
     )
     plot.style(dot_edge_color="black", dot_edge_lw=0.1, cmap="Reds").make_figure()
 
-    save_and_compare_images(
-        f"dotplot_obj{f'_std_scale_{standard_scale}' if standard_scale is not None else ''}{'_swap_axes' if swap_axes else ''}"
+    plot_cmp(
+        f"dotplot_obj{f'_std_scale_{standard_scale}' if standard_scale is not None else ''}{'_swap_axes' if swap_axes else ''}",
+        tol=5,
     )
 
 
@@ -425,20 +398,182 @@ def test_dotplot_style_no_reset():
     assert plot.cmap == "winter", "style() should not reset unspecified parameters"
 
 
-def test_dotplot_add_totals(image_comparer):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=5)
+# sparse-in-dask isn’t supported (it already failed before aggregation was used)
+VALID_ARRAY_TYPES = [
+    at for at in ARRAY_TYPES if not at.id.startswith("dask_array_sparse")
+]
 
+_VALUES = np.array(
+    [[0, 1, 3], [2, 0, 4], [0, 5, 0], [6, 0, 2], [1, 1, 1], [0, 0, 9]],
+    dtype=np.float32,
+)
+_NAN_VALUES = _VALUES.copy()
+_NAN_VALUES[[0, 2, 3], [0, 1, 1]] = np.nan
+
+
+def _grouped_adata(values: Any, groups: Any = tuple("aabbcc")) -> AnnData:
+    obs = pd.DataFrame(
+        {"group": pd.Categorical(groups), "score": [1.0, 2, 3, 4, 5, 7]},
+        index=pd.Index([f"c{i}" for i in range(6)], name="cell"),
+    )
+    var = pd.DataFrame({"symbol": ["S0", "S1", "S2"]}, index=["g0", "g1", "g2"])
+    return AnnData(values, obs=obs, var=var)
+
+
+@pytest.mark.parametrize("array_type", VALID_ARRAY_TYPES)
+@pytest.mark.parametrize(
+    ("values", "var_names", "groups", "keeps_type"),
+    [
+        (_VALUES, ["g2", "g0", "g1", "g0"], "aabbcc", True),
+        (_VALUES, ["g0", "g1"], ["a", "a", None, "b", "c", "c"], True),
+        (_VALUES, ["score", "g0"], "aabbcc", True),
+        (_VALUES, ["score"], "aabbcc", True),
+        (_NAN_VALUES, ["g0", "g1", "g2"], "aabbcc", False),
+    ],
+    ids=["genes", "ungrouped_cell", "obs_column", "obs_only", "nan"],
+)
+@pytest.mark.parametrize("cutoff", [-1, 0, 1.5])
+@pytest.mark.parametrize("mean_only_expressed", [False, True])
+def test_group_plots_match_dense_reference(
+    array_type: Callable,
+    values: np.ndarray,
+    var_names: list[str],
+    groups: Any,
+    cutoff: float,
+    *,
+    keeps_type: bool,
+    mean_only_expressed: bool,
+) -> None:
+    adata = _grouped_adata(values.copy(), list(groups))
+    _, tidy = _prepare_dataframe(adata, var_names, "group")
+    adata.X = array_type(adata.X)
+
+    dot = sc.pl.dotplot(
+        adata,
+        var_names,
+        "group",
+        expression_cutoff=cutoff,
+        mean_only_expressed=mean_only_expressed,
+        return_fig=True,
+    )
+    matrix = sc.pl.matrixplot(adata, var_names, "group", return_fig=True)
+
+    expressed = tidy > cutoff
+    by = dict(level=0, observed=True)
+    mean = tidy.groupby(**by).mean()
+    color = mean
+    if mean_only_expressed:
+        color = tidy.mask(~expressed).groupby(**by).mean().fillna(0)
+    np.testing.assert_allclose(dot.dot_size_df, expressed.groupby(**by).mean())
+    np.testing.assert_allclose(dot.dot_color_df, color)
+    np.testing.assert_allclose(matrix.values_df, mean)
+    assert dot.dot_color_df.columns.tolist() == var_names
+    assert dot._obs_tidy is None
+    if keeps_type:
+        for kind in (CSBase, DaskArray):
+            assert isinstance(dot._plot_data, kind) == isinstance(adata.X, kind)
+
+
+@pytest.mark.parametrize(
+    ("var_names", "groupby", "kwargs"),
+    [
+        (["g2", "g0"], "group", {"layer": "double"}),
+        (["g2", "g0"], "group", {"use_raw": True}),
+        (["S2", "S0"], "group", {"gene_symbols": "symbol"}),
+        (["g2", "g0"], "group", {"log": True}),
+        (["g2", "g0"], "score", {}),
+        (["g2", "g0"], ["cell", "group"], {}),
+        (["g2", "g0"], ["group", "cell"], {}),
+        (["score", "g0"], "group", {"layer": "double"}),
+        (["score", "g0"], "group", {"use_raw": True}),
+        (["S2", "score"], "group", {"gene_symbols": "symbol"}),
+        (["score", "g0"], "group", {"log": True}),
+    ],
+)
+def test_matrixplot_data_selection(
+    var_names: list[str], groupby: str | list[str], kwargs: dict[str, Any]
+) -> None:
+    adata = _grouped_adata(sparse.csr_matrix(_VALUES))  # noqa: TID251
+    adata.layers["double"] = adata.X * 2
+    adata.raw = adata.copy()
+    adata.X = adata.X * 3
+
+    categories, tidy = _prepare_dataframe(adata, var_names, groupby, **kwargs)
+    plot = sc.pl.matrixplot(adata, var_names, groupby, return_fig=True, **kwargs)
+
+    assert isinstance(plot._plot_data, CSBase)
+    assert list(plot.categories) == list(categories)
+    np.testing.assert_allclose(
+        plot.values_df, tidy.groupby(level=0, observed=False).mean()
+    )
+    pd.testing.assert_frame_equal(plot.obs_tidy, tidy, check_dtype=False)
+
+
+@pytest.mark.parametrize("fmt", [np.asarray, sparse.csr_matrix])  # noqa: TID251
+def test_backed_plot_respects_var_name_order(tmp_path: Path, fmt: Callable) -> None:
+    adata = _grouped_adata(fmt(_VALUES))
+    adata.write_h5ad(tmp_path / "backed.h5ad")
+    var_names = ["g2", "score", "g0", "g1"]
+
+    backed = read_h5ad(tmp_path / "backed.h5ad", backed="r")
+    try:
+        plot = sc.pl.matrixplot(backed, var_names, "group", return_fig=True)
+    finally:
+        backed.file.close()
+
+    expected = sc.pl.matrixplot(adata, var_names, "group", return_fig=True)
+    pd.testing.assert_frame_equal(plot.values_df, expected.values_df)
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "boolean"])
+@pytest.mark.parametrize("mean_only_expressed", [False, True])
+def test_dotplot_leaves_out_missing_values(
+    dtype: str, *, mean_only_expressed: bool
+) -> None:
+    adata = _grouped_adata(_VALUES.copy())
+    adata.obs["n"] = pd.array([1, None, 1, 1, 1, None], dtype=dtype)
+    plot = sc.pl.dotplot(
+        adata,
+        ["n", "g0"],
+        "group",
+        mean_only_expressed=mean_only_expressed,
+        return_fig=True,
+    )
+    np.testing.assert_allclose(plot.dot_size_df["n"], [1, 1, 1])
+    np.testing.assert_allclose(plot.dot_color_df["n"], [1, 1, 1])
+    plot.make_figure()
+
+
+def test_invalid_var_names_are_rejected() -> None:
+    adata = _grouped_adata(_VALUES.copy())
+    with pytest.raises(TypeError, match=r"'group' of adata\.obs is not numeric"):
+        sc.pl.matrixplot(adata, ["g0", "group"], "score", return_fig=True)
+    with pytest.raises(KeyError, match="Could not find key"):
+        sc.pl.matrixplot(adata, ["missing"], "group", return_fig=True)
+
+
+def test_unobserved_category_and_replaced_obs_tidy() -> None:
+    adata = _grouped_adata(sparse.csr_matrix(_VALUES))  # noqa: TID251
+    adata.obs["group"] = adata.obs["group"].cat.add_categories("d")
+    plot = sc.pl.dotplot(adata, adata.var_names, "group", return_fig=True)
+    assert plot.dot_color_df.loc["d"].isna().all()
+    plot.make_figure()
+
+    plot.obs_tidy = plot.obs_tidy.iloc[:3]
+    plot.add_totals()
+    assert plot.plot_group_extra["counts_df"].to_dict() == dict(a=2, b=1, c=0, d=0)
+
+
+def test_dotplot_add_totals(plot_cmp):
     pbmc = pbmc68k_reduced()
     markers = {"T-cell": "CD3D", "B-cell": "CD79A", "myeloid": "CST3"}
     sc.pl.dotplot(
         pbmc, markers, "bulk_labels", return_fig=True
     ).add_totals().make_figure()
-    save_and_compare_images("dotplot_totals")
+    plot_cmp("dotplot_totals", tol=5)
 
 
-def test_matrixplot_obj(image_comparer):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_matrixplot_obj(plot_cmp):
     adata = pbmc68k_reduced()
     marker_genes_dict = {
         "3": ["GNLY", "NKG7"],
@@ -459,15 +594,13 @@ def test_matrixplot_obj(image_comparer):
     plot.add_totals(sort="descending").style(
         edge_color="white", edge_lw=0.5
     ).make_figure()
-    save_and_compare_images("matrixplot_with_totals")
+    plot_cmp("matrixplot_with_totals")
 
     axes = plot.get_axes()
     assert "mainplot_ax" in axes, "mainplot_ax not found in returned axes dict"
 
 
-def test_stacked_violin_obj(image_comparer, plt):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_stacked_violin_obj(plot_cmp, plt):
     pbmc = pbmc68k_reduced()
     markers = {
         "T-cell": ["CD3D", "CD3E", "IL32"],
@@ -483,18 +616,14 @@ def test_stacked_violin_obj(image_comparer, plt):
         return_fig=True,
     )
     plot.add_totals().style(row_palette="tab20").make_figure()
-    save_and_compare_images("stacked_violin_return_fig")
+    plot_cmp("stacked_violin_return_fig")
 
 
 # checking for https://github.com/scverse/scanpy/issues/3152
-def test_stacked_violin_swap_axes_match(
-    request: pytest.FixtureRequest, image_comparer
-) -> None:
-    if SEABORN_PANDAS3_XFAIL:
-        reason = "seaborn violin plot is incompatible with pandas 3"
-        request.applymarker(pytest.mark.xfail(reason=reason))
-
-    save_and_compare_images = partial(image_comparer, ROOT, tol=10)
+@pytest.mark.xfail(
+    SEABORN_PANDAS30_XFAIL, reason="seaborn violin hue colors are wrong with pandas 3.0"
+)
+def test_stacked_violin_swap_axes_match(plot_cmp) -> None:
     pbmc = pbmc68k_reduced()
     sc.tl.rank_genes_groups(
         pbmc,
@@ -513,22 +642,19 @@ def test_stacked_violin_swap_axes_match(
         return_fig=True,
     )
     swapped_ax.make_figure()
-    save_and_compare_images("stacked_violin_swap_axes_pbmc68k_reduced")
+    plot_cmp("stacked_violin_swap_axes_pbmc68k_reduced", tol=10)
 
 
-def test_tracksplot(image_comparer):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_tracksplot(plot_cmp):
     adata = krumsiek11()
     sc.pl.tracksplot(
         adata, adata.var_names, "cell_type", dendrogram=True, use_raw=False, show=False
     )
-    save_and_compare_images("tracksplot")
+    plot_cmp("tracksplot")
 
 
-def test_multiple_plots(image_comparer):
+def test_multiple_plots(plot_cmp):
     # only testing stacked_violin, matrixplot and dotplot
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
 
     adata = pbmc68k_reduced()
     markers = {
@@ -566,13 +692,10 @@ def test_multiple_plots(image_comparer):
         dendrogram=True,
         show=False,
     )
-    save_and_compare_images("multiple_plots")
+    plot_cmp("multiple_plots")
 
 
-def test_violin(
-    subtests: pytest.Subtests, exit_stack: ExitStack, image_comparer
-) -> None:
-    save_and_compare_images = partial(image_comparer, ROOT, tol=40)
+def test_violin(subtests: pytest.Subtests, exit_stack: ExitStack, plot_cmp) -> None:
     exit_stack.enter_context(plt.rc_context())
     sc.pl.set_rcParams_defaults()
     sc.set_figure_params(dpi=50, color_map="viridis")
@@ -581,6 +704,7 @@ def test_violin(
     pbmc.layers["negative"] = pbmc.X * -1
 
     with subtests.test("default"):
+        np.random.seed(0)  # noqa: NPY002
         sc.pl.violin(
             pbmc,
             ["n_genes", "percent_mito", "n_counts"],
@@ -589,9 +713,10 @@ def test_violin(
             jitter=True,
             show=False,
         )
-        save_and_compare_images("violin_multi_panel")
+        plot_cmp("violin_multi_panel")
 
     with subtests.test(groupby="bulk_labels"):
+        np.random.seed(0)  # noqa: NPY002
         sc.pl.violin(
             pbmc,
             ["n_genes", "percent_mito", "n_counts"],
@@ -604,13 +729,14 @@ def test_violin(
             rotation=90,
         )
         with context.xfail(
-            SEABORN_PANDAS3_XFAIL,
-            reason="seaborn violin plot is incompatible with pandas 3",
+            SEABORN_PANDAS30_XFAIL,
+            reason="seaborn violin hue colors are wrong with pandas 3.0",
             raises=AssertionError,
         ):
-            save_and_compare_images("violin_multi_panel_with_groupby")
+            plot_cmp("violin_multi_panel_with_groupby")
 
     with subtests.test(layer="negative"):
+        np.random.seed(0)  # noqa: NPY002
         sc.pl.violin(
             pbmc,
             "CST3",
@@ -623,7 +749,7 @@ def test_violin(
             use_raw=False,
             rotation=90,
         )
-        save_and_compare_images("violin_multi_panel_with_layer")
+        plot_cmp("violin_multi_panel_with_layer")
 
     with subtests.test("ncols"):
         sc.pl.violin(
@@ -633,9 +759,8 @@ def test_violin(
             ncols=2,
             show=False,
         )
-        # Insurance against tol=40 hiding an off-by-one in panel count.
         assert len(plt.gcf().axes) == 3
-        save_and_compare_images("violin_ncols_wrap")
+        plot_cmp("violin_ncols_wrap")
 
     with subtests.test("ncols_groupby"):
         # Covers the gridspec branch (Path B) used when groupby is set.
@@ -649,11 +774,11 @@ def test_violin(
         )
         assert len(plt.gcf().axes) == 3
         with context.xfail(
-            SEABORN_PANDAS3_XFAIL,
-            reason="seaborn violin plot is incompatible with pandas 3",
+            SEABORN_PANDAS30_XFAIL,
+            reason="seaborn violin hue colors are wrong with pandas 3.0",
             raises=AssertionError,
         ):
-            save_and_compare_images("violin_ncols_with_groupby")
+            plot_cmp("violin_ncols_with_groupby")
 
     with subtests.test("ax_provided_single_key"):
         # Covers the `ax is not None` branch with ncols left as default (None).
@@ -691,20 +816,16 @@ def test_violin_without_raw(tmp_path):
     assert compare_images(has_raw_pth, no_raw_pth, tol=5) is None
 
 
-def test_dendrogram(image_comparer):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=10)
-
+def test_dendrogram(plot_cmp):
     pbmc = pbmc68k_reduced()
     sc.pl.dendrogram(pbmc, "bulk_labels", show=False)
-    save_and_compare_images("dendrogram")
+    plot_cmp("dendrogram", tol=10)
 
 
-def test_correlation(image_comparer):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_correlation(plot_cmp):
     pbmc = pbmc68k_reduced()
     sc.pl.correlation_matrix(pbmc, "bulk_labels", show=False)
-    save_and_compare_images("correlation")
+    plot_cmp("correlation")
 
 
 _RANK_GENES_GROUPS_PARAMS = [
@@ -763,8 +884,6 @@ _RANK_GENES_GROUPS_PARAMS = [
             groups=["3", "0", "5"],
         ),
         id="stacked_violin",
-        # https://github.com/scverse/scanpy/pull/3929#issuecomment-3685784980
-        marks=xfail_seaborn_pandas3,
     ),
     pytest.param(
         partial(sc.pl.rank_genes_groups_dotplot, n_genes=4, show=False),
@@ -905,7 +1024,7 @@ _RANK_GENES_GROUPS_PARAMS = [
         ),
         id="violin",
         # https://github.com/mwaskom/seaborn/issues/3893
-        marks=xfail_seaborn_pandas3,
+        marks=xfail_seaborn_pandas30,
     ),
     pytest.param(
         partial(
@@ -919,7 +1038,7 @@ _RANK_GENES_GROUPS_PARAMS = [
         ),
         id="violin_not_raw",
         # https://github.com/mwaskom/seaborn/issues/3893
-        marks=xfail_seaborn_pandas3,
+        marks=xfail_seaborn_pandas30,
     ),
 ]
 
@@ -928,11 +1047,7 @@ _RANK_GENES_GROUPS_PARAMS = [
     ("name", "fn"),
     [param_with(p, lambda fn, p=p: (p.id, fn)) for p in _RANK_GENES_GROUPS_PARAMS],
 )
-def test_rank_genes_groups(
-    image_comparer, name: str, fn: Callable[[AnnData], None]
-) -> None:
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_rank_genes_groups(plot_cmp, name: str, fn: Callable[[AnnData], None]) -> None:
     pbmc = pbmc68k_reduced()
     sc.tl.rank_genes_groups(pbmc, "louvain", n_genes=pbmc.raw.shape[1])
 
@@ -942,15 +1057,12 @@ def test_rank_genes_groups(
     with plt.rc_context({"axes.grid": True, "figure.figsize": (4, 4)}):
         fn(pbmc)
     key = "ranked_genes" if name == "basic" else f"ranked_genes_{name}"
-    save_and_compare_images(key)
+    plot_cmp(key)
     plt.close()
 
 
-def test_rank_genes_group_axes(image_comparer):
+def test_rank_genes_group_axes(plot_cmp):
     fn = next(p.values[0] for p in _RANK_GENES_GROUPS_PARAMS if p.id == "basic")  # noqa: PD011
-
-    # tol bumped for matplotlib>=3.11’s font rendering, see image_root()
-    save_and_compare_images = partial(image_comparer, ROOT, tol=30)
 
     pbmc = pbmc68k_reduced()
     sc.tl.rank_genes_groups(pbmc, "louvain", n_genes=pbmc.raw.shape[1])
@@ -963,8 +1075,31 @@ def test_rank_genes_group_axes(image_comparer):
         axes: list[Axes] = fn(pbmc, ax=ax, show=False)
 
     assert len(axes) == 11
-    save_and_compare_images("ranked_genes")
+    plot_cmp("ranked_genes_ax")
     plt.close()
+
+
+@pytest.mark.parametrize(
+    ("plot_func", "kwargs"),
+    [
+        pytest.param(sc.pl.rank_genes_groups, {}, id="rank_genes_groups"),
+        pytest.param(
+            sc.pl.rank_genes_groups_dotplot,
+            {"dendrogram": False},
+            id="shared-rank-genes-groups-plots",
+        ),
+    ],
+)
+def test_rank_genes_groups_single_group_string(
+    plot_func: Callable[..., Any], kwargs: dict[str, Any]
+) -> None:
+    adata = pbmc68k_reduced()
+    sc.tl.rank_genes_groups(adata, "bulk_labels")
+
+    result = plot_func(adata, groups="Dendritic", n_genes=2, show=False, **kwargs)
+
+    assert result is not None
+    plt.close("all")
 
 
 @pytest.fixture(scope="session")
@@ -1113,9 +1248,7 @@ def test_rank_genes_groups_plots_n_genes_vs_var_names(tmp_path, func, check_same
         ("tracksplot", sc.pl.tracksplot),
     ],
 )
-def test_genes_symbols(image_comparer, id, fn):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_genes_symbols(plot_cmp, id, fn):
     adata = krumsiek11()
 
     # add a 'symbols' column
@@ -1123,7 +1256,22 @@ def test_genes_symbols(image_comparer, id, fn):
     symbols = [f"symbol_{x}" for x in adata.var_names]
 
     fn(adata, symbols, "cell_type", dendrogram=True, gene_symbols="symbols", show=False)
-    save_and_compare_images(f"{id}_gene_symbols")
+    plot_cmp(f"{id}_gene_symbols")
+
+
+@pytest.mark.parametrize(
+    "fn",
+    [
+        sc.pl.heatmap,
+        sc.pl.tracksplot,
+        sc.pl.dotplot,
+        sc.pl.matrixplot,
+        sc.pl.stacked_violin,
+    ],
+)
+def test_var_names_gene_symbols_documented(fn):
+    """Docs must state that `gene_symbols` changes where `var_names` are looked up."""
+    assert "adata.var[gene_symbols]" in fn.__doc__
 
 
 @pytest.fixture(scope="session")
@@ -1274,7 +1422,11 @@ def pbmc_scatterplots(pbmc_scatterplots_session) -> AnnData:
             "umap_with_edges",
             partial(sc.pl.umap, color="louvain", edges=True, edges_width=0.1, s=50),
         ),
-        # ('diffmap', partial(sc.pl.diffmap, components='all', color=['CD3D'])),
+        ("diffmap", partial(sc.pl.diffmap, color="bulk_labels")),
+        (
+            "diffmap_gene",
+            partial(sc.pl.diffmap, color="CD3D", components="1,2"),
+        ),
         (
             "umap_symbols",
             partial(sc.pl.umap, color=["1", "2", "3"], gene_symbols="numbers"),
@@ -1289,19 +1441,16 @@ def pbmc_scatterplots(pbmc_scatterplots_session) -> AnnData:
         ),
     ],
 )
-def test_scatterplots(image_comparer, pbmc_scatterplots, id, fn):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_scatterplots(plot_cmp, pbmc_scatterplots, id, fn):
     fn(pbmc_scatterplots, show=False)
-    save_and_compare_images(id)
+    plot_cmp(id)
 
 
-def test_scatter_embedding_groups_and_size(image_comparer):
+def test_scatter_embedding_groups_and_size(plot_cmp):
     # test that the 'groups' parameter sorts
     # cells, such that the cells belonging to the groups are
     # plotted on top. This new ordering requires that the size
     # vector is also ordered (if given).
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
 
     pbmc = pbmc68k_reduced()
     sc.pl.embedding(
@@ -1312,12 +1461,10 @@ def test_scatter_embedding_groups_and_size(image_comparer):
         size=(np.arange(pbmc.shape[0]) / 40) ** 1.7,
         show=False,
     )
-    save_and_compare_images("embedding_groups_size")
+    plot_cmp("embedding_groups_size")
 
 
-def test_scatter_embedding_add_outline_vmin_vmax_norm(image_comparer):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_scatter_embedding_add_outline_vmin_vmax_norm(plot_cmp):
     pbmc = pbmc68k_reduced()
 
     sc.pl.embedding(
@@ -1337,14 +1484,11 @@ def test_scatter_embedding_add_outline_vmin_vmax_norm(image_comparer):
         wspace=0.5,
         show=False,
     )
-    save_and_compare_images("embedding_outline_vmin_vmax")
+    plot_cmp("embedding_outline_vmin_vmax")
 
 
 def test_scatter_embedding_add_outline_vmin_vmax_norm_ref(tmp_path, check_same_image):
     pbmc = pbmc68k_reduced()
-
-    import matplotlib as mpl
-    import matplotlib.pyplot as plt
 
     norm = mpl.colors.LogNorm()
     with pytest.raises(
@@ -1441,8 +1585,8 @@ def test_scatter_embedding_add_outline_vmin_vmax_norm_ref(tmp_path, check_same_i
 def pbmc_68k_dpt_session() -> AnnData:
     adata = pbmc68k_reduced()
     sc.pp.neighbors(adata, n_neighbors=5, method="gauss", knn=False)
-    sc.tl.leiden(adata, resolution=0.5, key_added="leiden_0_5", flavor="leidenalg")
-    adata.uns["iroot"] = np.flatnonzero(adata.obs["leiden_0_5"] == "0")[0]
+    sc.tl.leiden(adata, resolution=0.5, flavor="leidenalg")
+    adata.uns["iroot"] = np.flatnonzero(adata.obs["leiden"] == "0")[0]
     sc.tl.diffmap(adata, n_comps=10)
     with warnings.catch_warnings():
         warnings.filterwarnings(
@@ -1458,18 +1602,14 @@ def pbmc_68k_dpt_session() -> AnnData:
     "func",
     [sc.pl.dpt_groups_pseudotime, sc.pl.dpt_timeseries],
 )
-def test_dpt_plots(
-    image_comparer, pbmc_68k_dpt_session: AnnData, func: Callable
-) -> None:
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_dpt_plots(plot_cmp, pbmc_68k_dpt_session: AnnData, func: Callable) -> None:
     adata = pbmc_68k_dpt_session.copy()
     func(
         adata,
         show=False,
         **(dict(as_heatmap=True) if func is sc.pl.dpt_timeseries else {}),
     )
-    save_and_compare_images(func.__name__)
+    plot_cmp(func.__name__)
 
 
 def test_scatter_colorbar_uses_user_ax():
@@ -1524,19 +1664,14 @@ def test_scatter_raw(tmp_path):
     assert "Error" in comp, "Plots should change depending on use_raw."
 
 
-def test_binary_scatter(image_comparer):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_binary_scatter(plot_cmp):
     data = AnnData(
         np.asarray([[-1, 2, 0], [3, 4, 0], [1, 2, 0]]).T,
         obs=dict(binary=np.asarray([False, True, True])),
     )
     sc.pp.pca(data)
     sc.pl.pca(data, color="binary", show=False)
-    if pkg_version("scikit-learn") >= Version("1.5.0rc1"):
-        save_and_compare_images("binary_pca")
-    else:
-        save_and_compare_images("binary_pca_old")
+    plot_cmp("binary_pca")
 
 
 def test_scatter_specify_layer_and_raw():
@@ -1549,10 +1684,8 @@ def test_scatter_specify_layer_and_raw():
 @pytest.mark.parametrize(
     "color", ["n_genes", "bulk_labels", ["n_genes", "bulk_labels"]]
 )
-def test_scatter_no_basis_per_obs(image_comparer, color):
+def test_scatter_no_basis_per_obs(plot_cmp, color):
     """Test scatterplot of per-obs points with no basis."""
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
     pbmc = pbmc68k_reduced()
     sc.pl.scatter(
         pbmc,
@@ -1565,18 +1698,16 @@ def test_scatter_no_basis_per_obs(image_comparer, color):
         show=False,
     )
     color_str = color if isinstance(color, str) else "_".join(color)
-    save_and_compare_images(f"scatter_HES_percent_mito_{color_str}")
+    plot_cmp(f"scatter_HES_percent_mito_{color_str}")
 
 
-def test_scatter_no_basis_per_var(image_comparer):
+def test_scatter_no_basis_per_var(plot_cmp):
     """Test scatterplot of per-var points with no basis."""
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
     pbmc = pbmc68k_reduced()
     sc.pl.scatter(
         pbmc, x="AAAGCCTGGCTAAC-1", y="AAATTCGATGCACA-1", use_raw=False, show=False
     )
-    save_and_compare_images("scatter_AAAGCCTGGCTAAC-1_vs_AAATTCGATGCACA-1")
+    plot_cmp("scatter_AAAGCCTGGCTAAC-1_vs_AAATTCGATGCACA-1")
 
 
 @pytest.fixture
@@ -1629,25 +1760,23 @@ def test_scatter_no_basis_value_error(pbmc_filtered, x, y, color, use_raw):
         sc.pl.scatter(pbmc_filtered(), x=x, y=y, color=color, use_raw=use_raw)
 
 
-def test_rankings(image_comparer):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_rankings(plot_cmp):
     pbmc = pbmc68k_reduced()
     sc.pp.pca(pbmc)
     sc.pl.pca_loadings(pbmc, show=False)
-    save_and_compare_images("pca_loadings")
+    plot_cmp("pca_loadings")
 
     sc.pl.pca_loadings(pbmc, components="1,2,3", show=False)
-    save_and_compare_images("pca_loadings")
+    plot_cmp("pca_loadings")
 
     sc.pl.pca_loadings(pbmc, components=[1, 2, 3], show=False)
-    save_and_compare_images("pca_loadings")
+    plot_cmp("pca_loadings")
 
     sc.pl.pca_loadings(pbmc, include_lowest=False, show=False)
-    save_and_compare_images("pca_loadings_without_lowest")
+    plot_cmp("pca_loadings_without_lowest")
 
     sc.pl.pca_loadings(pbmc, n_points=10, show=False)
-    save_and_compare_images("pca_loadings_10_points")
+    plot_cmp("pca_loadings_10_points")
 
 
 # TODO: Make more generic
@@ -1740,9 +1869,7 @@ def test_no_copy():
         assert view.is_view
 
 
-def test_groupby_index(image_comparer):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
+def test_groupby_index(plot_cmp):
     pbmc = pbmc68k_reduced()
 
     genes = [
@@ -1762,15 +1889,31 @@ def test_groupby_index(image_comparer):
     ]
     pbmc_subset = pbmc[:10].copy()
     sc.pl.dotplot(pbmc_subset, genes, groupby="index", show=False)
-    save_and_compare_images("dotplot_groupby_index")
+    plot_cmp("dotplot_groupby_index")
 
 
-def test_groupby_list(image_comparer) -> None:
-    """Test category order when groupby is a list.
+def _mixed_with_nan(n: int) -> np.ndarray:
+    col = np.array(["control", 1] * (n // 2) + ["control"] * (n % 2), dtype=object)
+    col[:10] = np.nan
+    return col
 
-    See <https://github.com/scverse/scanpy/issues/1735>
+
+@pytest.mark.parametrize(
+    "make_other",
+    [
+        pytest.param(lambda a: a.obs["cell_type"], id="categorical"),
+        pytest.param(
+            lambda a: pd.Categorical(np.arange(a.n_obs) % 2 + 1), id="int_categorical"
+        ),
+        pytest.param(lambda a: np.where(np.arange(a.n_obs) % 2, 2.0, 0.5), id="float"),
+        pytest.param(lambda a: _mixed_with_nan(a.n_obs), id="mixed_with_nan"),
+    ],
+)
+def test_groupby_list(make_other: Callable[[AnnData], object]) -> None:
+    """Test category order when groupby is a list, incl. non-string and missing values.
+
+    See <https://github.com/scverse/scanpy/issues/1735> and #4384.
     """
-    save_and_compare_images = partial(image_comparer, ROOT, tol=30)
     rng = np.random.default_rng()
     adata = krumsiek11()
     cat_val = adata.obs.cell_type.tolist()
@@ -1778,17 +1921,29 @@ def test_groupby_list(image_comparer) -> None:
     cats = adata.obs.cell_type.cat.categories.tolist()
     rng.shuffle(cats)
     adata.obs["rand_cat"] = pd.Categorical(cat_val, categories=cats)
+    adata.obs["other"] = make_other(adata)
 
-    with mpl.rc_context({"figure.subplot.bottom": 0.5}):
-        sc.pl.dotplot(
-            adata,
-            ["Gata1", "Gata2"],
-            groupby=["rand_cat", "cell_type"],
-            swap_axes=True,
-            show=False,
-        )
+    plot = sc.pl.dotplot(
+        adata,
+        ["Gata1", "Gata2"],
+        ["rand_cat", "other"],
+        swap_axes=True,
+        show=False,
+        return_fig=True,
+    )
+    plot.make_figure()
+    ticks = [t.get_text() for t in plot.get_axes()["mainplot_ax"].get_xticklabels()]
 
-    save_and_compare_images("dotplot_groupby_list_catorder")
+    # each group’s categories determine the tick order,
+    # unobserved pairs and rows with missing values are dropped
+    other = adata.obs["other"]
+    observed = set(zip(adata.obs.rand_cat, other, strict=True))
+    assert ticks == [
+        f"{rand}_{o}"
+        for rand in cats
+        for o in other.astype("category").cat.categories
+        if (rand, o) in observed
+    ]
 
 
 def test_color_cycler(caplog):
@@ -1847,14 +2002,13 @@ def test_filter_rank_genes_groups_plots(tmp_path, plot, check_same_image):
 
     sc.tl.filter_rank_genes_groups(
         adata,
-        key_added="rank_genes_groups_filtered",
         min_in_group_fraction=0.25,
         min_fold_change=1,
         max_out_group_fraction=0.5,
     )
 
     conditions = "logfoldchanges >= 1 & pct_nz_group >= .25 & pct_nz_reference < .5"
-    df = sc.get.rank_genes_groups_df(adata, group=None, key="rank_genes_groups")
+    df = sc.get.rank_genes_groups_df(adata, group=None)
     df = df.query(conditions)[["group", "names"]]
 
     var_names = {
@@ -1883,13 +2037,16 @@ def test_filter_rank_genes_groups_plots(tmp_path, plot, check_same_image):
         pytest.param("scrublet", {}, id="scrublet"),
         pytest.param("scrublet_no_threshold", {}, id="scrublet_no_threshold"),
         pytest.param(
-            "scrublet_with_batches", dict(batch_key="batch"), id="scrublet_with_batches"
+            "scrublet_with_batches",
+            dict(batch_key="batch"),
+            marks=pytest.mark.filterwarnings(
+                "ignore:.*argument batch_key is deprecated:FutureWarning"
+            ),
+            id="scrublet_with_batches",
         ),
     ],
 )
-def test_scrublet_plots(monkeypatch, image_comparer, id, params):
-    save_and_compare_images = partial(image_comparer, ROOT, tol=10)
-
+def test_scrublet_plots(monkeypatch, plot_cmp, id, params):
     adata = pbmc3k()[:200].copy()
     adata.obs["batch"] = 100 * ["a"] + 100 * ["b"]
 
@@ -1901,7 +2058,7 @@ def test_scrublet_plots(monkeypatch, image_comparer, id, params):
         assert "threshold" not in adata.uns["scrublet"]
 
     sc.pl.scrublet_score_distribution(adata, return_fig=True, show=False)
-    save_and_compare_images(id)
+    plot_cmp(id, tol=10)
 
 
 def test_umap_mask_equal(tmp_path, check_same_image):
@@ -1910,7 +2067,11 @@ def test_umap_mask_equal(tmp_path, check_same_image):
     mask_obs = pbmc.obs["louvain"].isin(["B cells", "NK cells"])
 
     ax = sc.pl.umap(pbmc, size=8.0, show=False)
-    sc.pl.umap(pbmc[mask_obs], size=8.0, color="LDHB", ax=ax, show=False)
+    fig = sc.pl.umap(
+        pbmc[mask_obs], size=8.0, color="LDHB", ax=ax, show=False, return_fig=True
+    )
+    # `return_fig` with a passed `ax` returns the figure containing it
+    assert fig is ax.get_figure()
     plt.savefig(p1 := tmp_path / "umap_mask_fig1.png")
     plt.close()
 
@@ -2020,10 +2181,8 @@ def test_dotplot_group_colors_raises_error_on_missing_dep(
 
 @needs.colour
 @pytest.mark.parametrize("swap_axes", [True, False], ids=["swap_axes", "default"])
-def test_dotplot_group_colors(*, image_comparer, swap_axes: bool) -> None:
+def test_dotplot_group_colors(*, plot_cmp, swap_axes: bool) -> None:
     """Check group_colors parameter with custom colors per group."""
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
     adata = pbmc68k_reduced()
 
     markers = ["SERPINB1", "IGFBP7", "GNLY", "IFITM1", "IMP3", "UBALD2", "LTB", "CLPP"]
@@ -2050,14 +2209,12 @@ def test_dotplot_group_colors(*, image_comparer, swap_axes: bool) -> None:
         swap_axes=swap_axes,
         show=False,
     )
-    save_and_compare_images(f"dotplot_group_colors{'_swap_axes' if swap_axes else ''}")
+    plot_cmp(f"dotplot_group_colors{'_swap_axes' if swap_axes else ''}")
 
 
 @needs.colour
-def test_dotplot_group_colors_fallback(image_comparer) -> None:
+def test_dotplot_group_colors_fallback(plot_cmp) -> None:
     """Check that fallback to default cmap works for groups not in group_colors."""
-    save_and_compare_images = partial(image_comparer, ROOT, tol=15)
-
     adata = pbmc68k_reduced()
 
     markers = ["SERPINB1", "IGFBP7", "GNLY", "IFITM1"]
@@ -2081,7 +2238,7 @@ def test_dotplot_group_colors_fallback(image_comparer) -> None:
             dendrogram=True,
             show=False,
         )
-    save_and_compare_images("dotplot_group_colors_fallback")
+    plot_cmp("dotplot_group_colors_fallback")
 
 
 @needs.colour
