@@ -129,13 +129,22 @@ def dendrogram(  # noqa: PLR0913
 
     Examples
     --------
-    >>> import scanpy as sc
-    >>> adata = sc.datasets.pbmc68k_reduced()
-    >>> sc.tl.dendrogram(adata, groupby="bulk_labels")
-    >>> sc.pl.dendrogram(adata, groupby="bulk_labels")  # doctest: +SKIP
-    <Axes: >
-    >>> markers = ["C1QA", "PSAP", "CD79A", "CD79B", "CST3", "LYZ"]
-    >>> sc.pl.dotplot(adata, markers, groupby="bulk_labels", dendrogram=True)
+    Order a dot plot’s groups by the dendrogram:
+
+    ..  holoviews::
+
+        import scanpy as sc
+
+        sc.settings.preset = sc.Preset.ScanpyV2Preview
+        A = sc.pl.hv_init(FAKE_BACKEND)
+
+        adata = sc.datasets.pbmc68k_reduced()
+        sc.tl.dendrogram(adata, A.obs["bulk_labels"])
+
+        order = adata.uns["dendrogram_bulk_labels"]["categories_ordered"]
+        adata.obs["bulk_labels"] = adata.obs["bulk_labels"].cat.reorder_categories(order)
+        markers = ["C1QA", "PSAP", "CD79A", "CD79B", "CST3", "LYZ"]
+        sc.pl.dotplot(adata[:, markers], A.obs["bulk_labels"])
 
     """
     out = _legacy_out(out, "inplace", None if inplace else True)

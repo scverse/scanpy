@@ -71,8 +71,6 @@ def original_settings(
     sc.settings.logfile = sys.stderr
     sc.settings.verbosity = sc.Verbosity.hint
     sc.settings.autoshow = True
-    # create directory for debug data
-    cache.mkdir("debug")
     # reuse data files between test runs (unless overwritten in the test)
     sc.settings.datasetdir = cache.mkdir("scanpy-data")
     pooch.os_cache = pooch.utils.os_cache = pooch.core.os_cache = lambda p: (

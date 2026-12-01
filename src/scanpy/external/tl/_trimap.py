@@ -98,7 +98,7 @@ def trimap(  # noqa: PLR0913
     >>> pbmc = sce.tl.trimap(pbmc, copy=True)
     FutureWarning: The function trimap is deprecated and will be removed in the future. Use the `trimap <https://github.com/eamid/trimap>`_ package directly, or its `JAX implementation <https://github.com/google-research/google-research/tree/master/trimap>`_.
         pbmc = sce.tl.trimap(pbmc, copy=True)
-    >>> sce.pl.trimap(pbmc, color=["bulk_labels"], s=10)
+    >>> sce.pl.trimap(pbmc, color=["bulk_labels"], s=10)  # doctest: +SKIP
     FutureWarning: The function trimap is deprecated and will be removed in the future. Use :func:`scanpy.pl.embedding` with ``basis='trimap'`` instead.
         sce.pl.trimap(pbmc, color=["bulk_labels"], s=10)
 

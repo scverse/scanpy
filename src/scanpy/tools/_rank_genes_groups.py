@@ -1024,11 +1024,22 @@ def rank_genes_groups(  # noqa: PLR0913
 
     Examples
     --------
-    >>> import scanpy as sc
-    >>> adata = sc.datasets.pbmc68k_reduced()
-    >>> sc.tl.rank_genes_groups(adata, "bulk_labels", method="wilcoxon")
-    >>> # to visualize the results
-    >>> sc.pl.rank_genes_groups(adata)
+    Visualize the top 2 genes per group:
+
+    ..  holoviews::
+
+        import scanpy as sc
+
+        sc.settings.preset = sc.Preset.ScanpyV2Preview
+        A = sc.pl.hv_init(FAKE_BACKEND)
+
+        adata = sc.datasets.pbmc68k_reduced()
+        use = A.layers["log_counts"]
+        sc.tl.rank_genes_groups(adata, A.obs["bulk_labels"], method="wilcoxon", use=use)
+
+        df = sc.get.rank_genes_groups_df(adata, None)
+        markers = df.groupby("group", observed=True).head(2)["names"].unique()
+        sc.pl.dotplot(adata[:, markers], A.obs["bulk_labels"], use=use)
 
     """
     key = _out_key(
@@ -1276,14 +1287,29 @@ def filter_rank_genes_groups(  # noqa: PLR0913
 
     Examples
     --------
-    >>> import scanpy as sc
-    >>> adata = sc.datasets.pbmc68k_reduced()
-    >>> sc.tl.rank_genes_groups(adata, "bulk_labels", method="wilcoxon")
-    >>> sc.tl.filter_rank_genes_groups(adata, min_fold_change=3)
-    >>> # visualize results
-    >>> sc.pl.rank_genes_groups(adata, key="rank_genes_groups_filtered")
-    >>> # visualize results using dotplot
-    >>> sc.pl.rank_genes_groups_dotplot(adata, key="rank_genes_groups_filtered")
+    Visualize the top 2 remaining genes per group:
+
+    ..  holoviews::
+
+        import scanpy as sc
+
+        sc.settings.preset = sc.Preset.ScanpyV2Preview
+        A = sc.pl.hv_init(FAKE_BACKEND)
+
+        adata = sc.datasets.pbmc68k_reduced()
+        use = A.layers["log_counts"]
+        sc.tl.rank_genes_groups(adata, A.obs["bulk_labels"], method="wilcoxon", use=use)
+        sc.tl.filter_rank_genes_groups(adata, min_fold_change=3, use=use)
+
+        df = sc.get.rank_genes_groups_df(adata, None, key="rank_genes_groups_filtered")
+        markers = (
+            df
+            .dropna(subset="names")
+            .groupby("group", observed=True)
+            .head(2)["names"]
+            .unique()
+        )
+        sc.pl.dotplot(adata[:, markers], A.obs["bulk_labels"], use=use)
 
     """
     key_out = _out_key(

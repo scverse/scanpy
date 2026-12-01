@@ -64,7 +64,7 @@ dependencies = [
     "pandas>=2.3",
     "patsy",
     "pynndescent>=0.5.13",
-    "scanpy-v1-plotting>=0.1",
+    "scanpy-v1-plotting>=1",
     "scikit-learn>=1.6",
     "scipy>=1.15",
     "scverse-misc[datasets,settings]>=0.1.6",
@@ -307,7 +307,6 @@ markers = [
     "gpu: tests that use a GPU (unused, required by anndata.tests.helpers)",
     "array_api: tests that use array_api (unused, required by anndata.tests.helpers)",
 ]
-norecursedirs = [ "tests/_images" ]
 strict = true
 testpaths = [ "./tests", "./ci", "scanpy" ]
 

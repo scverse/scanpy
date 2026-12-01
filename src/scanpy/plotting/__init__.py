@@ -33,6 +33,10 @@ def __dir__() -> list[str]:
 
 
 def __getattr__(name: str) -> Any:
+    # introspection (e.g. `annotate_doc_types` during `import scanpy`) must not trigger the backend import
+    if name.startswith("__"):
+        msg = f"module 'scanpy.plotting' has no attribute {name!r}"
+        raise AttributeError(msg)
     try:
         return getattr(_backend(), name)
     except AttributeError:
