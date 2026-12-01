@@ -64,7 +64,7 @@ dependencies = [
     "pandas>=2.3",
     "patsy",
     "pynndescent>=0.5.13",
-    "scanpy-v1-plotting>=1",
+    "scanpy-v1-plotting>=1.0.1",
     "scikit-learn>=1.6",
     "scipy>=1.15",
     "scverse-misc[datasets,settings]>=0.1.6",
