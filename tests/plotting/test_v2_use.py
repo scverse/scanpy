@@ -79,6 +79,17 @@ def test_embedding_density_groupby(acc: AdAcc) -> None:
     ) == len(layout)
 
 
+def test_diffmap(acc: AdAcc) -> None:
+    """The first diffusion component is uninformative and skipped."""
+    adata = pbmc68k_reduced()
+    sc.tl.diffmap(adata, out="obsm.diffmap")
+    scatter = pl.diffmap(adata)
+    assert [scatter.kdims[0], scatter.vdims[0]] == [
+        acc.obsm["diffmap"][:, 1],
+        acc.obsm["diffmap"][:, 2],
+    ]
+
+
 def test_draw_graph(acc: AdAcc) -> None:
     adata = pbmc68k_reduced()
     sc.pp.neighbors(adata, out="obsp.p")
