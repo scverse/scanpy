@@ -140,6 +140,18 @@ def test_paga_ncols_custom_colorbar(pbmc) -> None:
     plt.close(cax_fig)
 
 
+@pytest.mark.parametrize("mixed", [False, True], ids=["str", "mixed"])
+def test_paga_root_by_name(pbmc_session, *, mixed: bool) -> None:
+    def pos(root):
+        adata = pbmc_session.copy()
+        sc.pl.paga(adata, layout="rt", root=root, plot=False)
+        return adata.uns["paga"]["pos"]
+
+    name = pbmc_session.obs["bulk_labels"].cat.categories[3]
+    root, root_idx = ([name, 0], [3, 0]) if mixed else (name, 3)
+    np.testing.assert_array_equal(pos(root), pos(root_idx))
+
+
 def test_paga_path(plot_cmp, pbmc) -> None:
     pbmc.uns["iroot"] = 0
     sc.tl.dpt(pbmc)
