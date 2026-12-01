@@ -38,7 +38,7 @@ from .. import _utils, mpl_settings
 from .._utils import matrix
 
 if TYPE_CHECKING:
-    from typing import Any, Literal
+    from typing import Any, Literal, TypeIs
 
     import networkx as nx
     from anndata import AnnData
@@ -409,7 +409,7 @@ def paga(  # noqa: PLR0913
     pos: np.ndarray | Path | str | None = None,
     normalize_to_color: bool = False,
     cmap: str | Colormap | None = None,
-    cax: Axes | None = None,
+    cax: Axes | Sequence[Axes] | None = None,
     colorbar=None,  # TODO: this seems to be unused
     cb_kwds: Mapping[str, Any] = frozendict({}),
     ncols: int | None = None,
@@ -520,7 +520,8 @@ def paga(  # noqa: PLR0913
     cmap
         The color map.
     cax
-        A matplotlib axes object for a potential colorbar.
+        A matplotlib axes object, or a sequence of axes (one per color), for
+        a potential colorbar.
     cb_kwds
         Keyword arguments for :class:`~matplotlib.colorbar.Colorbar`,
         for instance, `ticks`.
@@ -622,6 +623,7 @@ def paga(  # noqa: PLR0913
         )
 
     if plot:
+        _validate_cax(cax, colorbars)
         panels = _PagaPanels.create(ax, colors=colors, colorbars=colorbars, ncols=ncols)
         panel_graph = partial(
             _PagaGraph,
@@ -673,6 +675,20 @@ def paga(  # noqa: PLR0913
     if show:
         return None
     return axs
+
+
+def _is_axes_seq(cax: Axes | Sequence[Axes]) -> TypeIs[Sequence[Axes]]:
+    # np.ndarray (e.g. from `plt.subplots`) is no `Sequence`
+    return isinstance(cax, Sequence | np.ndarray)
+
+
+def _validate_cax(cax: Axes | Sequence[Axes] | None, colorbars: list[bool]) -> None:
+    if cax is not None and not _is_axes_seq(cax) and sum(colorbars) > 1:
+        msg = (
+            "`cax` must be a sequence of axes (one per color) "
+            "when multiple colorbars are requested."
+        )
+        raise ValueError(msg)
 
 
 def _validate_ncols(ncols: int | None, ax: Axes | None) -> None:
@@ -798,12 +814,10 @@ class _PagaPanels:
             _ = ax.figure.colorbar(sct, ax=ax, use_gridspec=False, **colorbar_kwds)
             return
 
-        if self.ncols is not None:
-            ax_cb = cax[icolor] if isinstance(cax, Sequence) else cax
-        elif cax is None:
+        if cax is None:
             ax_cb = self._add_colorbar_axes(icolor)
         else:
-            ax_cb = cax[icolor]
+            ax_cb = cax[icolor] if _is_axes_seq(cax) else cax
         _ = plt.colorbar(
             sct, format=ticker.FuncFormatter(_utils.ticks_formatter), cax=ax_cb
         )
