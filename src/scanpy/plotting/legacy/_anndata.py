@@ -2602,6 +2602,37 @@ def _groupby_categorical(
     ).cat.remove_unused_categories()
 
 
+# sizes (in inches) and font size for `orientation="right"` var group brackets
+_BRACKET_WIDTH = 0.15
+_BRACKET_LABEL_PAD = 0.05
+_BRACKET_LABEL_FONTSIZE = "small"
+
+
+def _var_group_label_rotation(
+    labels: Sequence[str],
+    rotation: float | None,
+    orientation: Literal["top", "right"],
+) -> float:
+    # rotate labels if any of them is longer than 4 characters
+    if rotation is None:
+        rotation = 90 if max(map(len, labels)) > 4 else 0
+    return rotation if orientation == "top" else rotation - 90
+
+
+def _var_groups_right_width(var_groups: VarGroups, rotation: float | None) -> float:
+    """Width (in inches) needed by `orientation="right"` brackets and their labels."""
+    from matplotlib.font_manager import FontProperties
+    from matplotlib.textpath import TextPath
+
+    rad = np.deg2rad(_var_group_label_rotation(var_groups.labels, rotation, "right"))
+    prop = FontProperties(size=_BRACKET_LABEL_FONTSIZE)
+    extents = [TextPath((0, 0), l, prop=prop).get_extents() for l in var_groups.labels]
+    labels_width = max(
+        abs(np.cos(rad)) * e.width + abs(np.sin(rad)) * e.height for e in extents
+    )
+    return _BRACKET_WIDTH + _BRACKET_LABEL_PAD + labels_width / 72  # points → inches
+
+
 def _plot_var_groups_brackets(
     var_groups_ax: Axes,
     *,
@@ -2610,7 +2641,6 @@ def _plot_var_groups_brackets(
     right_adjustment: float = 0.3,
     rotation: float | None = None,
     orientation: Literal["top", "right"] = "top",
-    wide: bool = False,
 ) -> None:
     """Draw brackets that represent groups of genes on the give axis.
 
@@ -2656,9 +2686,7 @@ def _plot_var_groups_brackets(
     # verts and codes are used by PathPatch to make the brackets
     verts = []
     codes = []
-    # rotate labels if any of them is longer than 4 characters
-    if rotation is None:
-        rotation = 90 if max([len(x) for x in var_groups.labels]) > 4 else 0
+    rotation = _var_group_label_rotation(var_groups.labels, rotation, orientation)
     if orientation == "top":
         for idx in range(len(left)):
             verts.append((left[idx], 0))  # lower-left
@@ -2681,13 +2709,17 @@ def _plot_var_groups_brackets(
                 rotation=rotation,
             )
     else:
-        rotation -= 90
+        # use inches on the x axis, so the bracket width is independent of the label width
+        ax_width = (
+            var_groups_ax.get_position().width * var_groups_ax.figure.get_figwidth()
+        )
+        var_groups_ax.set_xlim(0, ax_width)
         top = left
         bottom = right
         for idx in range(len(top)):
             verts.append((0, top[idx]))  # upper-left
-            verts.append((0.4 if wide else 0.15, top[idx]))  # upper-right
-            verts.append((0.4 if wide else 0.15, bottom[idx]))  # lower-right
+            verts.append((_BRACKET_WIDTH, top[idx]))  # upper-right
+            verts.append((_BRACKET_WIDTH, bottom[idx]))  # lower-right
             verts.append((0, bottom[idx]))  # lower-left
 
             codes.append(Path.MOVETO)
@@ -2698,13 +2730,13 @@ def _plot_var_groups_brackets(
             diff = bottom[idx] - top[idx]
             group_y_center = top[idx] + float(diff) / 2
             var_groups_ax.text(
-                0.8 if wide else 0.3,
+                _BRACKET_WIDTH + _BRACKET_LABEL_PAD,
                 group_y_center,
                 var_groups.labels[idx],
                 ha="left",
                 va="center",
                 rotation=rotation,
-                fontsize="small",
+                fontsize=_BRACKET_LABEL_FONTSIZE,
             )
 
     path = Path(verts, codes)
