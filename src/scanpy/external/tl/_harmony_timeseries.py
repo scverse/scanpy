@@ -130,7 +130,7 @@ def harmony_timeseries(
 
     Plot time points:
 
-    >>> sce.pl.harmony_timeseries(adata)
+    >>> sce.pl.harmony_timeseries(adata)  # doctest: +SKIP
     FutureWarning: The function harmony_timeseries is deprecated and will be removed in the future. Use :func:`scanpy.pl.embedding` with ``basis='harmony'`` instead.
         sce.pl.harmony_timeseries(adata)
 

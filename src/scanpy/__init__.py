@@ -16,10 +16,11 @@ from . import preprocessing as pp
 from . import tools as tl
 from ._utils import annotate_doc_types
 from .neighbors import Neighbors
-from .plotting.legacy.mpl_settings import set_figure_params
 
 if TYPE_CHECKING:
     from typing import Any
+
+    from scanpy_v1_plotting.mpl_settings import set_figure_params
 
 __all__ = [
     "AnnData",
@@ -58,6 +59,11 @@ def __getattr__(name: str) -> Any:
         msg = "`__version__` is deprecated, use `importlib.metadata.version('scanpy')` instead"
         warn(msg, FutureWarning)
         return version("scanpy")
+
+    if name == "set_figure_params":  # lazy: scanpy_v1_plotting imports scanpy
+        from scanpy_v1_plotting.mpl_settings import set_figure_params
+
+        return set_figure_params
 
     if name == "external":
         import scanpy.external

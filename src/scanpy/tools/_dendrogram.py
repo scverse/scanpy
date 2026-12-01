@@ -10,7 +10,13 @@ from scverse_misc import Deprecation, deprecated_arg
 
 from .. import logging as logg
 from .._docs import DEPR_RAW, doc_out_key
-from .._utils import _doc_params, raise_not_implemented_error_if_backed_type
+from .._utils import (
+    _doc_params,
+    check_use_raw,
+    own_deprecations,
+    raise_not_implemented_error_if_backed_type,
+)
+from ..get import obs_df
 from ..get._out import _legacy_out, _out_key
 from ..get._types import AdRef
 from ..get._uns import _use_to_uns
@@ -123,13 +129,22 @@ def dendrogram(  # noqa: PLR0913
 
     Examples
     --------
-    >>> import scanpy as sc
-    >>> adata = sc.datasets.pbmc68k_reduced()
-    >>> sc.tl.dendrogram(adata, groupby="bulk_labels")
-    >>> sc.pl.dendrogram(adata, groupby="bulk_labels")  # doctest: +SKIP
-    <Axes: >
-    >>> markers = ["C1QA", "PSAP", "CD79A", "CD79B", "CST3", "LYZ"]
-    >>> sc.pl.dotplot(adata, markers, groupby="bulk_labels", dendrogram=True)
+    Order a dot plot’s groups by the dendrogram:
+
+    ..  holoviews::
+
+        import scanpy as sc
+
+        sc.settings.preset = sc.Preset.ScanpyV2Preview
+        A = sc.pl.hv_init(FAKE_BACKEND)
+
+        adata = sc.datasets.pbmc68k_reduced()
+        sc.tl.dendrogram(adata, A.obs["bulk_labels"])
+
+        order = adata.uns["dendrogram_bulk_labels"]["categories_ordered"]
+        adata.obs["bulk_labels"] = adata.obs["bulk_labels"].cat.reorder_categories(order)
+        markers = ["C1QA", "PSAP", "CD79A", "CD79B", "CST3", "LYZ"]
+        sc.pl.dotplot(adata[:, markers], A.obs["bulk_labels"])
 
     """
     out = _legacy_out(out, "inplace", None if inplace else True)
@@ -159,24 +174,24 @@ def dendrogram(  # noqa: PLR0913
         rep_df = pd.DataFrame(
             _choose_representation_compat(adata, use=use, use_rep=use_rep, n_pcs=n_pcs)
         )
-        categorical = adata.obs[groupby[0]]
-        if len(groupby) > 1:
-            for group in groupby[1:]:
-                # create new category by merging the given groupby categories
-                categorical = (
-                    categorical.astype(str) + "_" + adata.obs[group].astype(str)
-                ).astype("category")
-        categorical.name = "_".join(groupby)
-
-        rep_df.index = categorical
-        categories: pd.Index = rep_df.index.categories
     else:
         gene_names = adata.raw.var_names if use_raw else adata.var_names
-        from ..plotting.legacy._anndata import _prepare_dataframe
+        with own_deprecations():
+            rep_df = obs_df(
+                adata, keys=list(gene_names), use_raw=check_use_raw(adata, use_raw)
+            )
 
-        categories, rep_df = _prepare_dataframe(
-            adata, gene_names, groupby, use_raw=use_raw
-        )
+    categorical = adata.obs[groupby[0]]
+    if len(groupby) > 1:
+        for group in groupby[1:]:
+            # create new category by merging the given groupby categories
+            categorical = (
+                categorical.astype(str) + "_" + adata.obs[group].astype(str)
+            ).astype("category")
+    categorical.name = "_".join(groupby)
+
+    rep_df.index = categorical
+    categories: pd.Index = rep_df.index.categories
 
     # aggregate values within categories using 'mean'
     mean_df = (

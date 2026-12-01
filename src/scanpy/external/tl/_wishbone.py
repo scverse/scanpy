@@ -99,9 +99,9 @@ def wishbone(
 
     **Visualizing Wishbone results**
 
-    >>> sc.pl.tsne(adata, color=['trajectory_wishbone', 'branch_wishbone'])
+    >>> sc.pl.tsne(adata, color=['trajectory_wishbone', 'branch_wishbone'])  # doctest: +SKIP
     >>> markers = ['C1QA', 'PSAP', 'CD79A', 'CD79B', 'CST3', 'LYZ', 'MALAT1']
-    >>> sce.pl.wishbone_marker_trajectory(adata, markers, show=True)
+    >>> sce.pl.wishbone_marker_trajectory(adata, markers, show=True)  # doctest: +SKIP
     FutureWarning: The function wishbone_marker_trajectory is deprecated and will be removed in the future. Use :func:`palantir.plot.plot_gene_trends` from Wishbone’s successor `palantir <https://github.com/dpeerlab/Palantir>`_ instead.
         sce.pl.wishbone_marker_trajectory(adata, markers, show=True)
 

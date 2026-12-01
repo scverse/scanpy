@@ -177,7 +177,7 @@ def sam(  # noqa: PLR0913
 
     To visualize the output, we can use:
 
-    >>> sce.pl.sam(adata, projection="X_umap")
+    >>> sce.pl.sam(adata, projection="X_umap")  # doctest: +SKIP
     FutureWarning: The function sam is deprecated and will be removed in the future. Use :func:`scanpy.pl.embedding` instead.
         sce.pl.sam(adata, projection="X_umap")
 

@@ -190,7 +190,7 @@ def phenograph(  # noqa: PLR0913
 
     Plot phenograph clusters on tSNE:
 
-    >>> sc.pl.tsne(
+    >>> sc.pl.tsne(  # doctest: +SKIP
     ...     adata,
     ...     color=["pheno_louvain", "pheno_leiden"],
     ...     s=100,
@@ -212,7 +212,7 @@ def phenograph(  # noqa: PLR0913
     FutureWarning: The function phenograph is deprecated and will be removed in the future. Use :func:`scanpy.pp.neighbors` with ``method='jaccard'``, followed by :func:`scanpy.tl.leiden` for clustering and `cellmapper <https://github.com/quadbio/cellmapper>`_ for label transfer.
         sce.tl.phenograph(adata, clustering_algo="leiden", k=50)
     >>> sc.tl.tsne(adata, random_state=1)
-    >>> sc.pl.tsne(
+    >>> sc.pl.tsne(  # doctest: +SKIP
     ...     adata,
     ...     color=["pheno_leiden"],
     ...     s=100,

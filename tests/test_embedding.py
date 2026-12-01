@@ -71,17 +71,13 @@ def test_umap_init_dtype(*, out: str | bool, key_obsm: str, key_uns: str):
     assert pbmc1.uns["umap"]["params"]["b"] == pbmc2.uns[key_uns]["params"]["b"]
 
 
-@pytest.mark.parametrize(
-    "layout",
-    [
-        pytest.param("fa", marks=needs.fa2),
-        pytest.param("fr", marks=needs.igraph),
-    ],
-)
-def test_umap_init_paga(layout):
+@needs.igraph
+def test_umap_init_paga():
     pbmc = pbmc68k_reduced()[:100, :].copy()
     sc.tl.paga(pbmc)
-    sc.pl.paga(pbmc, layout=layout, show=False)
+    # usually computed by `sc.pl.paga` (tested together in scanpy-v1-plotting)
+    n_groups = len(pbmc.obs[pbmc.uns["paga"]["groups"]].cat.categories)
+    pbmc.uns["paga"]["pos"] = np.random.default_rng(0).random((n_groups, 2))
     sc.tl.umap(pbmc, init_pos="paga")
 
 
