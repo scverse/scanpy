@@ -1,0 +1,46 @@
+{
+  "record_doi": "10.5281/zenodo.4062232",
+  "record_url": "https://zenodo.org/records/4062232",
+  "benchmark_paper": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7897250/",
+  "license": "CC-BY-4.0",
+  "archive_url": "https://zenodo.org/records/4062232/files/real_datasets.zip",
+  "archive_md5": "cf49f0fe3750e1dd057a10686124fd5a",
+  "datasets": {
+    "J293t-dm": {
+      "member": "real_datasets/J293t-dm.rds",
+      "range": [562783894, 566691071],
+      "compressed_size": 3907122,
+      "size": 3933685,
+      "crc32": 3417740862,
+      "sha256": "0e9b0d1473ee04f6d145747d20c52b83d0945c6c2a752e4424cb594cbec4aa9d",
+      "cells": 500,
+      "genes": 16374,
+      "assay": "demuxlet genotype annotation",
+      "tissue": "Jurkat and HEK293T cell-line mixture"
+    },
+    "pbmc-1A-dm": {
+      "member": "real_datasets/pbmc-1A-dm.rds",
+      "range": [672150211, 675207278],
+      "compressed_size": 3057010,
+      "size": 3072519,
+      "crc32": 1431959803,
+      "sha256": "daa2f20fac68519bd35a8ca09095b106c92716b4e54deafde4f9f00b21b1e7f1",
+      "cells": 3298,
+      "genes": 15170,
+      "assay": "demuxlet genotype annotation",
+      "tissue": "human PBMC"
+    },
+    "pbmc-ch": {
+      "member": "real_datasets/pbmc-ch.rds",
+      "range": [719015504, 730707664],
+      "compressed_size": 11692106,
+      "size": 11730242,
+      "crc32": 449389845,
+      "sha256": "2613fa48d1ab18ff3eb63b7d5523d2cc2ebb12c099ef2e9c1a65b16d329f8205",
+      "cells": 15272,
+      "genes": 21639,
+      "assay": "Cell Hashing experimental annotation",
+      "tissue": "human PBMC"
+    }
+  }
+}
