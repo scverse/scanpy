@@ -1,5 +1,7 @@
 # Scanpy 内部受控性能比较
 
+上游 PR：[scverse/scanpy#4581](https://github.com/scverse/scanpy/pull/4581)。
+
 本报告取代此前“独立 Scrublet 库与 Scanpy”的速度归因。只将我们的稀疏中心化 PCA 思路适配到同一份 Scanpy，其余实现、参数、依赖、近邻后端与线程预算保持一致。独立库的 C 内核、CSR 模拟及 Annoy 并行没有进入本轮比较，不能由本报告推断其在 Scanpy 中的收益。
 
 实验完成于 2026-12-02。原始基线固定为 [Scanpy b9628ff](https://github.com/scverse/scanpy/tree/b9628ffdfc3b0cfb0eb80933dc00b4fcfce73ff6)。结果、逐次记录、配对误差与来源校验见 [results.json](results.json)；运行代码见本 Scanpy 分支的 [预处理入口](../../src/scanpy/preprocessing/_scrublet/__init__.py)和 [PCA 实现](../../src/scanpy/preprocessing/_scrublet/pipeline.py)。
@@ -21,7 +23,7 @@ Z 的完整定义、隐式矩阵乘法和模拟细胞投影的推导已写入 [P
 
 加速路径明确由 `pipeline.pca` 中的 `svd_solver == "arpack"` 分支启用：向 sklearn PCA 直接传入稀疏矩阵，其他 solver 保留稠密转换。原版已经选择 ARPACK，本补丁改变的是输入计算路径。
 
-`__init__.py` 移除的是 PCA 之前的两种显式中心化预处理，后面的 `if mean_center` 仍决定使用 PCA 还是不中心化的 TruncatedSVD。PCA 负责中心化，所以预处理只需按 `normalize_variance` 决定是否做稀疏方差缩放。四种参数组合的前后行为已列在 PR 草稿中；中心化能力来自 PCA，而非 ARPACK 求解器本身。
+`__init__.py` 移除的是 PCA 之前的两种显式中心化预处理，后面的 `if mean_center` 仍决定使用 PCA 还是不中心化的 TruncatedSVD。PCA 负责中心化，所以预处理只需按 `normalize_variance` 决定是否做稀疏方差缩放。四种参数组合的前后行为已列在 PR 说明中；中心化能力来自 PCA，而非 ARPACK 求解器本身。
 
 后面的降维分支原本就存在，并不是本补丁新增的，所以 diff 中不会显示为新增代码。“职责分开”描述的是修改后的完整执行结构：上方仅保留方差缩放，下方原有 PCA／TruncatedSVD 分流继续处理是否中心化。补丁删除的是先前显式中心化的调用，利用的是 PCA 已有的中心化行为，并没有漏加第二个分支。可直接查看 [完整上下文](../../src/scanpy/preprocessing/_scrublet/__init__.py#L523-L541)。
 

@@ -1,5 +1,7 @@
 # Scrublet PCA: keep standardization implicit
 
+Upstream pull request: [scverse/scanpy#4581](https://github.com/scverse/scanpy/pull/4581).
+
 Scrublet already uses ARPACK for centered PCA, but first builds the mean-subtracted expression matrices and then converts them to dense arrays. This patch keeps the same PCA calculation while avoiding those intermediates.
 
 **The practical change is to keep sparse `X / sigma` when scaling is enabled, or keep `X` otherwise, and account for the mean during PCA products and projection.** We no longer need to store the full `(X - mu) / sigma` matrix. That reduces memory use and avoids doing dense work on the many zero entries in these inputs.
@@ -129,7 +131,7 @@ Public inputs are genotype-demultiplexing / Cell Hashing cohorts from Xi and Li'
 - [x] Dense-reference/no-`.toarray()` tests cover float32/float64, variance scaling on/off and modern/legacy RNG interfaces.
 - [x] ASV embedding benchmark setup, execution and output-shape smoke check passed.
 - [x] Ruff, complexity checks and `git diff --check` passed.
-- [x] Performance release note included.
+- [x] Performance release note included: [4581.perf.md](../../docs/release-notes/4581.perf.md).
 - [x] AI assistance disclosed: GPT-6.1-Sol via Codex, as identified by the author.
 - [x] Human author review: the author confirms reading and understanding the implementation and has requested submission.
 
