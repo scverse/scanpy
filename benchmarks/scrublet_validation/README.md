@@ -12,11 +12,11 @@ On three experimentally annotated datasets, the modified embedding stage was **2
 
 Values below are baseline → patch. Times are seconds, RSS is MiB, and each value is the median of six fresh-process measurements per variant.
 
-| Dataset (observed cells) | Scaling + PCA | Full workflow | Peak RSS |
-| --- | ---: | ---: | ---: |
-| J293t-dm (500) | 0.211 → 0.082 | 0.370 → 0.240 | 705.5 → 555.1 |
-| pbmc-1A-dm (3,298) | 0.844 → 0.139 | 2.158 → 1.489 | 983.8 → 621.7 |
-| pbmc-ch (15,272) | 1.492 → 0.223 | 14.099 → 12.625 | 1408.3 → 1078.7 |
+  | Dataset (observed cells) | Scaling + PCA | Full workflow   | Peak RSS        |
+  | ------------------------ | ------------: | --------------: | --------------: |
+  | J293t-dm (500)           | 0.211 → 0.082 |   0.370 → 0.240 |   705.5 → 555.1 |
+  | pbmc-1A-dm (3,298)       | 0.844 → 0.139 |   2.158 → 1.489 |   983.8 → 621.7 |
+  | pbmc-ch (15,272)         | 1.492 → 0.223 | 14.099 → 12.625 | 1408.3 → 1078.7 |
 
 These are warm-workflow measurements on one machine, excluding imports, loading and warmup. The embedding speedup is not an end-to-end speedup.
 
@@ -30,12 +30,12 @@ This is an input-path change, not a new solver or an ARPACK reimplementation. Ce
 <details>
 <summary>Behavior of all four parameter combinations</summary>
 
-| `mean_center` | `normalize_variance` | Input passed to reduction | Effective behavior |
-| --- | --- | --- | --- |
-| True | True | Sparse `X / sigma` | PCA implicitly subtracts `mu / sigma` |
-| True | False | Sparse `X` | PCA implicitly subtracts `mu` |
-| False | True | Sparse `X / sigma` | Uncentered TruncatedSVD, unchanged |
-| False | False | Sparse `X` | Uncentered TruncatedSVD, unchanged |
+  | `mean_center` | `normalize_variance` | Input passed to reduction | Effective behavior                    |
+  | ------------- | -------------------- | ------------------------- | ------------------------------------- |
+  | True          | True                 | Sparse `X / sigma`        | PCA implicitly subtracts `mu / sigma` |
+  | True          | False                | Sparse `X`                | PCA implicitly subtracts `mu`         |
+  | False         | True                 | Sparse `X / sigma`        | Uncentered TruncatedSVD, unchanged    |
+  | False         | False                | Sparse `X`                | Uncentered TruncatedSVD, unchanged    |
 
 The [complete source](../../src/scanpy/preprocessing/_scrublet/__init__.py#L523-L541) shows the changed preprocessing and the pre-existing reduction branch together. No additional `if mean_center` branch or PCA call is introduced.
 
@@ -45,7 +45,7 @@ The [complete source](../../src/scanpy/preprocessing/_scrublet/__init__.py#L523-
 
 ### 1. Define the observed reference statistics
 
-Let $X_o\in\mathbb{R}^{n\times p}$ and $X_s\in\mathbb{R}^{m\times p}$ be the observed and simulated matrices after Scanpy's existing preprocessing. Rows are cells; columns are the same selected genes.
+Let $X_o\in\mathbb{R}^{n\times p}$ and $X_s\in\mathbb{R}^{m\times p}$ be the observed and simulated matrices after Scanpy’s existing preprocessing. Rows are cells; columns are the same selected genes.
 
 For each positive-variance gene, use **observed cells only**, including zeros, to calculate
 
@@ -104,13 +104,13 @@ This first projects sparse counts into the smaller $m\times k$ output, then subt
 
 Simply splitting the formula and then constructing dense $Z$ would not provide this benefit. The saving comes from leaving centering implicit throughout fitting and projection. The mathematical target is unchanged; floating-point reduction order can differ.
 
-The principal directions and embeddings remain dense. This reuses [sklearn PCA](https://scikit-learn.org/stable/modules/generated/sklearn.decomposition.PCA.html) and SciPy's [sparse/LinearOperator ARPACK SVD](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.linalg.svds.html), with no new dependency, custom eigensolver or compiled extension.
+The principal directions and embeddings remain dense. This reuses [sklearn PCA](https://scikit-learn.org/stable/modules/generated/sklearn.decomposition.PCA.html) and SciPy’s [sparse/LinearOperator ARPACK SVD](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.linalg.svds.html), with no new dependency, custom eigensolver or compiled extension.
 
-The expression matrices $Z_o,Z_s$ are separate from Scrublet's later `z_scores_ = (doublet_score - threshold) / doublet_error`. The latter is unchanged.
+The expression matrices $Z_o,Z_s$ are separate from Scrublet’s later `z_scores_ = (doublet_score - threshold) / doublet_error`. The latter is unchanged.
 
 ## Controlled comparison and numerical checks
 
-Baseline: [Scanpy b9628ff](https://github.com/scverse/scanpy/commit/b9628ffdfc3b0cfb0eb80933dc00b4fcfce73ff6). The runner verifies all 126 Scanpy Python source files; only the two runtime files above differ. Filtering, HVGs, simulation, total normalization, RNG, neighbors, scoring and thresholding use Scanpy's implementation in both variants. Standalone Scrublet and Annoy are not used.
+Baseline: [Scanpy b9628ff](https://github.com/scverse/scanpy/commit/b9628ffdfc3b0cfb0eb80933dc00b4fcfce73ff6). The runner verifies all 126 Scanpy Python source files; only the two runtime files above differ. Filtering, HVGs, simulation, total normalization, RNG, neighbors, scoring and thresholding use Scanpy’s implementation in both variants. Standalone Scrublet and Annoy are not used.
 
 Each dataset uses seeds 0/1/2, two fresh-process repeats per seed and variant, and alternating AB/BA order: **36 runs, 18 matched pairs**. Both variants use Python 3.13.16 on a Ryzen 7 8845H, with BLAS/OpenMP/Numba and Scanpy neighbor jobs fixed to one. Count-dtype-matched warmups exercise both neighbor backends. Settings are simulation ratio 2, expected doublet rate 0.1, 30 PCs and `use_approx_neighbors=None`, otherwise matching Scanpy defaults.
 
@@ -123,7 +123,7 @@ Every pair has identical selected genes, cell ordering, normalized observed/simu
 
 This checks implementation equivalence on the selected inputs, not improved biological detection. Accuracy and recall against the experimental labels are unchanged. Existing threshold limitations remain, including 2.5% recall on pbmc-1A-dm under this protocol. Seeds and timing repeats are not independent biological replicates.
 
-Public inputs are genotype-demultiplexing / Cell Hashing cohorts from Xi and Li's [doublet-detection benchmark](https://pmc.ncbi.nlm.nih.gov/articles/PMC7897250/), [Zenodo 4062232](https://zenodo.org/records/4062232), under CC-BY-4.0. The registry pins source checksums and label alignment. Labels are only used after fitting/scoring; parameters were not tuned to them.
+Public inputs are genotype-demultiplexing / Cell Hashing cohorts from Xi and Li’s [doublet-detection benchmark](https://pmc.ncbi.nlm.nih.gov/articles/PMC7897250/), [Zenodo 4062232](https://zenodo.org/records/4062232), under CC-BY-4.0. The registry pins source checksums and label alignment. Labels are only used after fitting/scoring; parameters were not tuned to them.
 
 ## Validation and review
 
@@ -161,4 +161,4 @@ SETUPTOOLS_SCM_PRETEND_VERSION=1.14.0.dev0 /tmp/scanpy-env/bin/python -m pip ins
   --output benchmarks/data/scrublet_reproduction --seeds 0 1 2 --repeats 2
 ```
 
-The historical 36-run measurements in `results.json` are preserved. Their original runner hash records the program used at measurement time. The runner was relocated here and split into instrumentation/measurement helpers to meet Scanpy's style and complexity checks; this migration is recorded separately rather than changing the historical timings or provenance. The two runtime implementation files still match the hashes from the controlled experiment.
+The historical 36-run measurements in `results.json` are preserved. Their original runner hash records the program used at measurement time. The runner was relocated here and split into instrumentation/measurement helpers to meet Scanpy’s style and complexity checks; this migration is recorded separately rather than changing the historical timings or provenance. The two runtime implementation files still match the hashes from the controlled experiment.
