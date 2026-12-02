@@ -78,8 +78,15 @@ def pca(
         raise RuntimeError(msg)
     from sklearn.decomposition import PCA
 
-    x_obs = self._counts_obs_norm.toarray()
-    x_sim = self._counts_sim_norm.toarray()
+    # ARPACK supports sparse input and implicit centering. Its transform projects
+    # sparse counts before subtracting the projected observed mean, so simulated
+    # cells do not need a dense cells-by-genes intermediate either.
+    if svd_solver == "arpack":
+        x_obs = self._counts_obs_norm
+        x_sim = self._counts_sim_norm
+    else:
+        x_obs = self._counts_obs_norm.toarray()
+        x_sim = self._counts_sim_norm.toarray()
 
     pca = PCA(
         n_components=n_prin_comps,
