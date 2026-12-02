@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools
+import tracemalloc
 from contextlib import nullcontext
 from pathlib import Path
 from string import ascii_letters
@@ -16,6 +17,7 @@ from pandas.testing import assert_frame_equal, assert_index_equal
 
 import scanpy as sc
 from scanpy._compat import CSRBase
+from scanpy.preprocessing._highly_variable_genes import _expm1
 from testing.scanpy._helpers import _check_check_values_warnings
 from testing.scanpy._helpers.data import pbmc3k, pbmc68k_reduced
 from testing.scanpy._pytest.marks import needs
@@ -893,3 +895,69 @@ def test_hvg_batch(flavor: str) -> None:
     for batch in [A.obs["batch"], "obs.batch"]:
         res = sc.pp.highly_variable_genes(adata, batch=batch, **kw)
         pd.testing.assert_frame_equal(res, expected)
+
+
+@pytest.mark.parametrize("base", [None, 2, 10])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+@pytest.mark.parametrize("random", [sps.random, sps.random_array])
+def test_expm1_sparse(random, fmt, dtype, base: int | None) -> None:
+    """Same values as copying and transforming the whole matrix; the input stays as it is."""
+    kw = {"format": fmt, "dtype": dtype}
+    shape = (200, 50) if random is sps.random else ((200, 50),)
+    x = random(*shape, density=0.3, **kw)
+    before = x.copy()
+    expected = x.copy()
+    if base is not None:
+        expected *= np.log(base)
+    expected = np.expm1(expected)
+
+    result = _expm1(x, base)
+
+    assert type(result) is type(x)
+    assert result.dtype == expected.dtype
+    for attr in ("data", "indices", "indptr"):
+        np.testing.assert_array_equal(getattr(result, attr), getattr(expected, attr))
+        np.testing.assert_array_equal(getattr(x, attr), getattr(before, attr))
+
+
+@pytest.mark.parametrize("base", [None, 10])
+def test_expm1_sparse_duplicates(base: int | None) -> None:
+    """Duplicate entries are summed first, also when the cached canonical flag is stale."""
+    x = sps.random(2, 3, density=1.0, format="csr")
+    x.data = np.array([1.0, 2.0, 3.0])
+    x.indices = np.array([1, 1, 0], dtype=x.indices.dtype)
+    x.indptr = np.array([0, 2, 3], dtype=x.indptr.dtype)
+    assert x.has_canonical_format  # stale: cached before the indices were replaced
+    result = _expm1(x, base)
+    dense = x.toarray() * (1 if base is None else np.log(base))
+    np.testing.assert_allclose(result.toarray(), np.expm1(dense), rtol=1e-12)
+    np.testing.assert_array_equal(x.data, [1.0, 2.0, 3.0])
+
+
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_expm1_sparse_integers(fmt) -> None:
+    x = sps.random(30, 20, density=0.5, format=fmt)
+    x.data = np.arange(x.nnz) % 5 + 1
+    result = _expm1(x, None)
+    np.testing.assert_allclose(result.toarray(), np.expm1(x.toarray()))
+
+
+def test_seurat_does_not_copy_indices() -> None:
+    """The sparse matrix is the bulk of the memory: only its values may be duplicated."""
+    x = sps.random(20_000, 1_000, density=0.2, dtype=np.float32, format="csr")
+    adata = AnnData(x)
+    sc.pp.highly_variable_genes(adata, flavor="seurat", out=True)  # compile
+    tracing = tracemalloc.is_tracing()
+    if not tracing:
+        tracemalloc.start()
+    start, _ = tracemalloc.get_traced_memory()
+    tracemalloc.reset_peak()
+    try:
+        sc.pp.highly_variable_genes(adata, flavor="seurat", out=True)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        if not tracing:
+            tracemalloc.stop()
+    peak -= start
+    assert peak < 1.5 * x.data.nbytes
