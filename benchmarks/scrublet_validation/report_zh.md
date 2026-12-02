@@ -21,6 +21,8 @@ Z 的完整定义、隐式矩阵乘法和模拟细胞投影的推导已写入 [P
 
 `__init__.py` 移除的是 PCA 之前的两种显式中心化预处理，后面的 `if mean_center` 仍决定使用 PCA 还是不中心化的 TruncatedSVD。PCA 负责中心化，所以预处理只需按 `normalize_variance` 决定是否做稀疏方差缩放。四种参数组合的前后行为已列在 PR 草稿中；中心化能力来自 PCA，而非 ARPACK 求解器本身。
 
+后面的降维分支原本就存在，并不是本补丁新增的，所以 diff 中不会显示为新增代码。“职责分开”描述的是修改后的完整执行结构：上方仅保留方差缩放，下方原有 PCA／TruncatedSVD 分流继续处理是否中心化。补丁删除的是先前显式中心化的调用，利用的是 PCA 已有的中心化行为，并没有漏加第二个分支。可直接查看 [完整上下文](../../src/scanpy/preprocessing/_scrublet/__init__.py#L523-L541)。
+
 ## 配对协议与控制检查
 
 - 数据为原有注册表中的 J293t-dm（500 个细胞）、pbmc-1A-dm（3298）、pbmc-ch（15272）；RDS、矩阵和标签校验信息见 [datasets.json](datasets.json)。

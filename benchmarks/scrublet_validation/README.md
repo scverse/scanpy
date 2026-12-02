@@ -52,6 +52,24 @@ The original `if mean_center and normalize_variance` branch calls `zscore` (subt
 
 The patch moves the responsibility for centering into the subsequent PCA fit/transform. The preprocessing block therefore only needs `if normalize_variance: pipeline.normalize_variance(scrub)`. The later `if mean_center` selection between PCA and TruncatedSVD remains in place:
 
+**The reduction branch is pre-existing, not newly added by this patch.** It already follows the preprocessing block in the baseline, so a normal diff does not show it as added code. PCA already centers its input; the patch removes the earlier explicit-centering calls and lets that existing PCA operation supply centering:
+
+```python
+# Changed preprocessing block:
+if normalize_variance:
+    pipeline.normalize_variance(scrub)
+
+# Existing reduction branch, unchanged (logging omitted):
+if mean_center:
+    pipeline.pca(scrub, n_prin_comps=n_prin_comps, svd_solver="arpack", rng=rng)
+else:
+    pipeline.truncated_svd(
+        scrub, n_prin_comps=n_prin_comps, algorithm="arpack", rng=rng
+    )
+```
+
+The [complete source](../../src/scanpy/preprocessing/_scrublet/__init__.py#L523-L541) shows both blocks together. No additional `if mean_center` branch or PCA call is introduced.
+
 | `mean_center` | `normalize_variance` | Old preprocessing | New preprocessing | Following reduction / effective behavior |
 | --- | --- | --- | --- | --- |
 | True | True | Explicit `(X - mu) / sigma` | Sparse `X / sigma` | PCA implicitly subtracts `mu / sigma`; same standardized target |
