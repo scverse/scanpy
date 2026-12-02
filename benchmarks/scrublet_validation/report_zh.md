@@ -13,9 +13,11 @@
 
 原版先计算 `Z = (X - observed_mean) / observed_std`，再做 PCA。优化版保留 `X / observed_std` 的稀疏形式，由 sklearn PCA 隐式减去观测均值，再将同一拟合变换用于模拟细胞。保留样本方差、中心化、ARPACK、观测细胞拟合与模拟细胞投影的语义。使用 Scanpy 已依赖的 sklearn 稀疏 PCA，无新增编译依赖，也未改用非中心化 TruncatedSVD。
 
+简洁地说，我们不再提前构造并维护完整的 `(X−μ)/σ`，而是根据是否启用方差缩放，保留稀疏的 `X/σ` 或直接保留 `X`。减均值这一步延后到 PCA 的矩阵乘法和投影中按需完成。收益来自省去稠密中间矩阵的构造、存储和遍历，而不只是把一个算式拆成两步。
+
 这里的 X 是过滤、HVG 筛选及总量归一化后的矩阵，不是原始 UMI 矩阵。每个基因的均值和标准差只由观测细胞计算，包含零值；样本方差分母为 n−1。模拟细胞使用同一组观测均值与标准差，从而共享 PCA 参考系。
 
-Z 的完整定义、隐式矩阵乘法和模拟细胞投影的推导已写入 [PR 说明草稿](README.md#background-the-standardized-matrix-z)。这里的标准化表达矩阵 Z 与评分后的 `z_scores_` 是不同的量。
+Z 的完整定义、隐式矩阵乘法和模拟细胞投影的推导已写入 [PR 说明](README.md#why-the-calculation-is-equivalent)。这里的标准化表达矩阵 Z 与评分后的 `z_scores_` 是不同的量。
 
 加速路径明确由 `pipeline.pca` 中的 `svd_solver == "arpack"` 分支启用：向 sklearn PCA 直接传入稀疏矩阵，其他 solver 保留稠密转换。原版已经选择 ARPACK，本补丁改变的是输入计算路径。
 
