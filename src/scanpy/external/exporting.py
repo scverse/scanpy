@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import h5py
-import matplotlib.pyplot as plt
 import numpy as np
 import scipy.sparse
 from fast_array_utils.stats import mean_var
@@ -373,7 +372,9 @@ def _write_color_tracks(ctracks, fname):
 
 
 def _frac_to_hex(frac):
-    r, g, b = tuple(np.array(np.array(plt.cm.jet(frac)[:3]) * 255, dtype=int))
+    from matplotlib import colormaps
+
+    r, g, b = tuple(np.array(np.array(colormaps["jet"](frac)[:3]) * 255, dtype=int))
     return f"#{r:02x}{g:02x}{b:02x}"
 
 

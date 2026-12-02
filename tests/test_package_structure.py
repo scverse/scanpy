@@ -50,7 +50,8 @@ api_functions = [
     pytest.param(func, f"{mod_name}.{name}", id=f"{mod_name}.{name}")
     for mod_name, mod in api_modules.items()
     for name in sorted(mod.__all__)
-    if callable(func := getattr(mod, name)) and func.__module__.startswith("scanpy.")
+    if callable(func := getattr(mod, name))
+    and func.__module__.startswith(("scanpy.", "scanpy_v1_plotting"))
     if not (
         isinstance(func, type) and issubclass(func, dict | tuple)
     )  # TypedDict, NamedTuple

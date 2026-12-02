@@ -139,8 +139,8 @@ def _scatter(
     return scatter(adata, kdims, vdims, color=color)
 
 
-def _embedding(key: str, name: str, /) -> partial:
-    p = partial(_scatter, A.obsm[key][:, [0, 1]])
+def _embedding(key: str, name: str, /, *, dims: tuple[int, int] = (0, 1)) -> partial:
+    p = partial(_scatter, A.obsm[key][:, list(dims)])
     update_wrapper(p, scatter, updated=())
     p.__name__ = p.__qualname__ = key
 
@@ -168,7 +168,8 @@ See :func:`scanpy.pl.scatter`.
 pca = _embedding("pca", "PCA")
 umap = _embedding("umap", "UMAP")
 tsne = _embedding("tsne", "t-SNE")
-diffmap = _embedding("diffmap", "diffusion map")
+# the first diffusion component is uninformative
+diffmap = _embedding("diffmap", "diffusion map", dims=(1, 2))
 
 
 def heatmap(

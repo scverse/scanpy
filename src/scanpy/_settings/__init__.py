@@ -207,7 +207,7 @@ class Settings(scverse_misc.Settings):
 
     @deprecated(Deprecation("1.11.3", "Use :func:`scanpy.set_figure_params` instead"))
     def set_figure_params(self, *args, **kwargs) -> None:
-        from ..plotting.legacy.mpl_settings import set_figure_params
+        from scanpy_v1_plotting.mpl_settings import set_figure_params
 
         set_figure_params(*args, **kwargs)
 
