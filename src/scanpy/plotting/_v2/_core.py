@@ -139,8 +139,8 @@ def _scatter(
     return scatter(adata, kdims, vdims, color=color)
 
 
-def _embedding(key: str, name: str, /) -> partial:
-    p = partial(_scatter, A.obsm[key][:, [0, 1]])
+def _embedding(key: str, name: str, /, *, dims: tuple[int, int] = (0, 1)) -> partial:
+    p = partial(_scatter, A.obsm[key][:, list(dims)])
     update_wrapper(p, scatter, updated=())
     p.__name__ = p.__qualname__ = key
 
@@ -168,7 +168,8 @@ See :func:`scanpy.pl.scatter`.
 pca = _embedding("pca", "PCA")
 umap = _embedding("umap", "UMAP")
 tsne = _embedding("tsne", "t-SNE")
-diffmap = _embedding("diffmap", "diffusion map")
+# the first diffusion component is uninformative
+diffmap = _embedding("diffmap", "diffusion map", dims=(1, 2))
 
 
 def heatmap(
@@ -580,8 +581,9 @@ def dotplot(
     group_by: AdDim,
     *,
     funcs: Mapping[str, AggType] = frozendict(dict(color="mean", size="count_nonzero")),
+    use: LayerAcc | MultiAcc | str | None = None,
 ) -> hv.Points:
-    """Dot plot of marker expression per group.
+    r"""Dot plot of marker expression per group.
 
     For each group/marker combination,
     calculate all `funcs` and map them to a :class:`~holoviews.Points` object’s `opts`.
@@ -601,6 +603,10 @@ def dotplot(
         The groupby expression.
     funcs
         The aggregation functions.
+    use
+        The data to aggregate, e.g. `A.layers['counts']`.
+        :class:`str`\ s are :meth:`~anndata.acc.AdAcc.resolve`\ d, e.g. `'layers.counts'`.
+        Uses `.X` by default.
 
     Returns
     -------
@@ -621,7 +627,7 @@ def dotplot(
         sc.pl.dotplot(adata[:, markers], A.obs["bulk_labels"])
 
     """
-    stats_wide = sc.get.aggregate(adata, group_by, funcs.values())
+    stats_wide = sc.get.aggregate(adata, group_by, funcs.values(), use=use)
     stats_long = reduce(
         pd.merge,
         (

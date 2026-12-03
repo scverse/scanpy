@@ -120,3 +120,14 @@ def dot_area[V: NDArray[np.floating] | hv.dim](
     if dot_min != 0 or dot_max != 1:
         frac = (frac.clip(dot_min, dot_max) - dot_min) / (dot_max - dot_min)
     return frac**size_exponent * (largest_dot - smallest_dot) + smallest_dot
+
+
+def dog_image() -> NDArray[np.uint8]:
+    """Load a random good boy."""
+    from importlib.resources import files
+
+    from matplotlib.image import imread
+
+    n = int(np.random.default_rng().integers(1, 4))
+    with (files("scanpy.plotting") / f"dogplot_images/doggo_{n}.webp").open("rb") as f:
+        return imread(f)

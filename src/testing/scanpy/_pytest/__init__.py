@@ -19,9 +19,15 @@ from .fixtures import *  # noqa: F403
 from .marks import needs
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable, Mapping
+    from collections.abc import Generator, Mapping
     from pathlib import Path
 
+if find_spec("jax"):
+    import jax
+
+    # JAX defaults to 32-bit dtypes; enable 64-bit so results match the numpy
+    # reference values in the tests.
+    jax.config.update("jax_enable_x64", True)  # noqa: FBT003
 
 MARK_RETRY_DOWNLOAD = pytest.mark.flaky(
     reruns=5,
@@ -42,12 +48,8 @@ def original_settings(
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Generator[Mapping[str, object]]:
-    """Switch to agg backend, reset settings, and close all figures at teardown."""
-    # make sure seaborn is imported and did its thing
+    """Reset settings."""
     import anndata as ad
-    import seaborn as sns  # noqa: F401
-    from matplotlib import pyplot as plt
-    from matplotlib.testing import setup
 
     import scanpy as sc
     from scanpy._compat import pkg_version
@@ -62,7 +64,6 @@ def original_settings(
             )
         })
 
-    setup()
     sc.settings.preset = sc.Preset.ScanpyV1
     if pkg_version("anndata") < Version("0.13"):
         ad.settings.zarr_write_format = 3
@@ -70,8 +71,6 @@ def original_settings(
     sc.settings.logfile = sys.stderr
     sc.settings.verbosity = sc.Verbosity.hint
     sc.settings.autoshow = True
-    # create directory for debug data
-    cache.mkdir("debug")
     # reuse data files between test runs (unless overwritten in the test)
     sc.settings.datasetdir = cache.mkdir("scanpy-data")
     pooch.os_cache = pooch.utils.os_cache = pooch.core.os_cache = lambda p: (
@@ -85,7 +84,6 @@ def original_settings(
 
     yield _original_settings
 
-    plt.close("all")
     # also reset at teardown: module/session fixtures are set up before this fixture
     sc.settings.preset = sc.Preset.ScanpyV1
 
@@ -110,36 +108,41 @@ def max_threads() -> Generator[int]:
         yield 0
 
 
-def pytest_addoption(parser: pytest.Parser) -> None:
-    parser.addoption(
-        "--internet-tests",
-        action="store_true",
-        default=False,
-        help=(
-            "Run tests that retrieve stuff from the internet. This increases test time."
-        ),
-    )
-
-
 def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool:
     return "_v2" in collection_path.parts and not bool(find_spec("holoviews"))
 
 
+@pytest.hookimpl(tryfirst=True)  # before `-m` deselection
 def pytest_collection_modifyitems(
-    config: pytest.Config, items: Iterable[pytest.Item]
+    config: pytest.Config, items: list[pytest.Item]
 ) -> None:
-    import pytest
+    from scanpy._utils import import_name
 
-    skipif_not_run_internet = pytest.mark.skipif(
-        not config.getoption("--internet-tests"),
-        reason="need --internet-tests option to run",
+    # set by the `hatch-test.*-internet` envs
+    mode = os.environ.get("SCANPY_INTERNET_TESTS", "skip")
+    if mode not in {"skip", "only", "include"}:
+        msg = f"SCANPY_INTERNET_TESTS must be skip, only, or include, not {mode!r}"
+        raise pytest.UsageError(msg)
+
+    skip_internet = pytest.mark.skip(
+        reason="set SCANPY_INTERNET_TESTS=include or only to run"
     )
+    selected: list[pytest.Item] = []
+    deselected: list[pytest.Item] = []
     for item in items:
-        # All tests marked with `pytest.mark.internet` get skipped unless
-        # `--run-internet` passed
-        if "internet" in item.keywords:
-            item.add_marker(skipif_not_run_internet)
+        # mark at collection time so `-m internet` selects these doctests too
+        if isinstance(item, pytest.DoctestItem) and getattr(
+            import_name(item.name), "_doctest_internet", False
+        ):
+            item.add_marker(pytest.mark.internet)
+        if is_internet := "internet" in item.keywords:
             item.add_marker(MARK_RETRY_DOWNLOAD)
+            if mode == "skip":
+                item.add_marker(skip_internet)
+        (deselected if mode == "only" and not is_internet else selected).append(item)
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = selected
 
 
 def _modify_doctests(request: pytest.FixtureRequest) -> None:
@@ -157,10 +160,6 @@ def _modify_doctests(request: pytest.FixtureRequest) -> None:
         and (skip_reason := needs[needs_mod].skip_reason)
     ) or (skip_reason := getattr(func, "_doctest_skip_reason", None)):
         pytest.skip(reason=skip_reason)
-    if getattr(func, "_doctest_internet", False):
-        if not request.config.getoption("--internet-tests"):
-            pytest.skip(reason="need --internet-tests option to run")
-        request.applymarker(MARK_RETRY_DOWNLOAD)
 
 
 assert "scanpy" not in sys.modules, (

@@ -70,11 +70,29 @@ def test_pbmc3k():
 
 
 @pytest.mark.internet
-def test_pbmc3k_processed():
-    with warnings.catch_warnings(record=True) as records:
+@pytest.mark.parametrize(
+    "preset",
+    [sc.Preset.ScanpyV1, pytest.param(sc.Preset.ScanpyV2Preview, marks=needs.scanpy2)],
+)
+def test_pbmc3k_processed(preset: sc.Preset):
+    with (
+        sc.settings.override(preset=preset),
+        warnings.catch_warnings(record=True) as records,
+    ):
         adata = sc.datasets.pbmc3k_processed()
-    assert adata.shape == (2638, 1838)
-    assert adata.raw.shape == (2638, 13714)
+    if preset is sc.Preset.ScanpyV1:
+        assert adata.shape == (2638, 1838)
+        assert adata.raw.shape == (2638, 13714)
+        assert "louvain" in adata.obs
+        assert set(adata.obsm) == {"X_pca", "X_tsne", "X_umap", "X_draw_graph_fr"}
+    else:
+        assert adata.shape == (2638, 13714)
+        assert adata.raw is None
+        assert adata.var["highly_variable"].sum() == 1838
+        assert {"cell_type", "leiden"} <= set(adata.obs)
+        assert set(adata.obsm) == {"pca", "tsne", "umap", "graph_fr"}
+        assert set(adata.varm) == {"pca"}
+        assert "graph_fr" in adata.uns
 
     assert len(records) == 0
 
@@ -84,19 +102,29 @@ def test_ebi_expression_atlas(monkeypatch: pytest.MonkeyPatch):
     from scanpy.datasets import _ebi_expression_atlas as ea_mod
 
     # make sure we use chunks when testing.
-    # This dataset has <8M entries, so 4M entries/chunk = 2 chunks
+    # This dataset has ~31k entries, so 20k entries/chunk = 2 chunks
     assert hasattr(ea_mod, "CHUNK_SIZE")
-    monkeypatch.setattr(ea_mod, "CHUNK_SIZE", int(4e6))
+    monkeypatch.setattr(ea_mod, "CHUNK_SIZE", 20_000)
 
-    adata = sc.datasets.ebi_expression_atlas("E-MTAB-4888")
+    # a tiny dataset (~160kB), since EBI’s downloads can be very slow
+    adata = sc.datasets.ebi_expression_atlas("E-ENAD-19")
     # The shape changes sometimes
-    assert 2261 <= adata.shape[0] <= 2315
-    assert 23899 <= adata.shape[1] <= 24051
+    assert 24 <= adata.shape[0] <= 28
+    assert 3500 <= adata.shape[1] <= 3800
 
 
-def test_krumsiek11():
-    with pytest.warns(UserWarning, match=r"Observation names are not unique"):
-        adata = sc.datasets.krumsiek11()
+@pytest.mark.parametrize(
+    "preset",
+    [sc.Preset.ScanpyV1, pytest.param(sc.Preset.ScanpyV2Preview, marks=needs.scanpy2)],
+)
+def test_krumsiek11(preset: sc.Preset):
+    with sc.settings.override(preset=preset):
+        if preset is sc.Preset.ScanpyV1:
+            with pytest.warns(UserWarning, match=r"Observation names are not unique"):
+                adata = sc.datasets.krumsiek11()
+        else:
+            adata = sc.datasets.krumsiek11()
+            assert adata.obs_names.is_unique
     assert adata.shape == (640, 11)
     assert set(adata.obs["cell_type"]) == {"Ery", "Mk", "Mo", "Neu", "progenitor"}
 
@@ -188,12 +216,10 @@ def test_download_failure() -> None:
 
 @pytest.fixture
 def fake_downloader(monkeypatch: pytest.MonkeyPatch) -> Callable[[Downloader], None]:
-    """Let a test stand in for the downloader pooch would pick for a URL."""
+    """Let a test stand in for the downloader that `download` hands to pooch."""
 
     def use(downloader: Downloader) -> None:
-        monkeypatch.setattr(
-            pooch.core, "choose_downloader", lambda url, progressbar=False: downloader
-        )
+        monkeypatch.setattr(pooch, "HTTPDownloader", lambda **_: downloader)
 
     return use
 

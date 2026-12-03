@@ -28,7 +28,11 @@ from testing.scanpy._helpers import (
 )
 from testing.scanpy._helpers.data import pbmc3k, pbmc68k_reduced
 from testing.scanpy._pytest.marks import needs
-from testing.scanpy._pytest.params import ARRAY_TYPES, ARRAY_TYPES_SPARSE
+from testing.scanpy._pytest.params import (
+    ARRAY_TYPES,
+    ARRAY_TYPES_SPARSE,
+    as_dense_jax_array,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -387,8 +391,10 @@ def test_recipe_plotting() -> None:
     adata = AnnData(rng.integers(0, 1000, (1000, 1000)))
 
     # These shouldn't throw an error
-    sc.pp.recipe_seurat(adata.copy(), plot=True)
-    sc.pp.recipe_zheng17(adata.copy(), plot=True)
+    with pytest.warns(FutureWarning, match=r"recipe_seurat is deprecated"):
+        sc.pp.recipe_seurat(adata.copy(), plot=True)
+    with pytest.warns(FutureWarning, match=r"recipe_zheng17 is deprecated"):
+        sc.pp.recipe_zheng17(adata.copy(), plot=True)
 
 
 def test_regress_out_ordinal():
@@ -408,8 +414,6 @@ def test_regress_out_ordinal():
     np.testing.assert_array_equal(single, multi)
 
 
-# genes with equal means in both categories have a constant regressor (collinear with the intercept)
-@pytest.mark.filterwarnings("ignore:The design matrix is rank-deficient:UserWarning")
 @pytest.mark.parametrize("dtype", [np.uint32, np.float64, np.uint64])
 def test_regress_out_int(data_dir: Path, dtype: type[np.generic]):
     adata = pbmc3k()[:200, :200].copy()
@@ -504,6 +508,21 @@ def test_regress_out_constants():
     assert_equal(adata, adata_copy)
 
 
+def test_regress_out_near_constant_covariate_is_stable():
+    t = np.array([-3.0, -1.0, 1.0, 3.0])
+    residual = np.array([1.0, -1.0, -1.0, 1.0])
+    adata = AnnData(
+        np.column_stack([10.0 + 2.0 * t + residual, 5.0 - t + 2.0 * residual]),
+        obs={"covariate": 2.0 + 1e-7 * t},
+    )
+
+    sc.pp.regress_out(adata, covariates="covariate")
+
+    np.testing.assert_allclose(
+        adata.X, np.column_stack([residual, 2 * residual]), atol=1e-6
+    )
+
+
 @pytest.mark.parametrize(
     ("keys", "test_file", "atol"),
     [
@@ -536,6 +555,57 @@ def test_regress_out_constants_equivalent():
     sc.pp.regress_out(b, "cat")
 
     np.testing.assert_equal(a[:, b.var_names].X, b.X)
+
+
+@pytest.mark.parametrize("categorical", [True, False], ids=["categorical", "singular"])
+def test_regress_out_matches_per_gene_glm(*, categorical: bool) -> None:
+    """The least-squares fallback gives the residuals a per-gene GLM did."""
+    import statsmodels.api as sm
+
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(60, 5)).astype(np.float32)
+    x[:, 2] = 3  # constant genes are left as they are
+    if categorical:
+        batch = pd.Categorical(rng.choice([*"abc"], 60), categories=[*"abc", "unused"])
+        obs = {"batch": batch}
+        means = pd.DataFrame(x).groupby(batch.codes).transform("mean").to_numpy()
+        designs = [np.c_[np.ones(60), means[:, j]] for j in range(5)]
+    else:  # `c2` duplicates `c1`, so the design is singular
+        c1 = rng.normal(size=60)
+        obs = {"c1": c1, "c2": 2 * c1}
+        # `[1, c1]` spans the same space as `[1, c1, c2]`, so it has the same residuals
+        designs = [np.c_[np.ones(60), c1]] * 5
+    expected = np.column_stack([
+        col
+        if (col == col[0]).all()
+        else sm.GLM(col, design, family=sm.families.Gaussian()).fit().resid_response
+        for col, design in zip(x.T, designs, strict=True)
+    ])
+
+    adata = AnnData(x, obs=obs)
+    sc.pp.regress_out(adata, covariates=[*obs])
+
+    np.testing.assert_allclose(adata.X, expected, atol=1e-5)
+
+
+def test_regress_out_all_threads() -> None:
+    """`n_jobs=-1` means every thread, and the thread count doesn’t change the result."""
+    rng = np.random.default_rng(0)
+    adata = AnnData(rng.random((100, 20)))
+    adata.obs["batch"] = pd.Categorical(np.repeat(["a", "b"], 50))
+
+    one = sc.pp.regress_out(adata, "batch", n_jobs=1, out=True)
+    every = sc.pp.regress_out(adata, "batch", n_jobs=-1, out=True)
+
+    np.testing.assert_array_equal(one, every)
+
+
+def test_regress_out_categorical_missing() -> None:
+    adata = AnnData(np.arange(6, dtype=np.float32).reshape(3, 2))
+    adata.obs["batch"] = pd.Categorical(["a", None, "b"])
+
+    with pytest.raises(ValueError, match=r"'batch' has missing values in 1 cells"):
+        sc.pp.regress_out(adata, "batch")
 
 
 @pytest.mark.parametrize("replace", [True, False], ids=["replace", "no_replace"])
@@ -797,71 +867,58 @@ def test_filter_out_acc(filter_func: Callable, attr: str, arg: str, col: str) ->
 
 
 @pytest.mark.parametrize("array_type", ARRAY_TYPES)
-@pytest.mark.parametrize(
-    ("max_cells", "max_counts", "min_cells", "min_counts"),
-    [
-        (100, None, None, None),
-        (None, 100, None, None),
-        (None, None, 20, None),
-        (None, None, None, 20),
-    ],
-)
-def test_filter_genes(array_type, max_cells, max_counts, min_cells, min_counts):
+@pytest.mark.parametrize("arg", ["max_cells", "max_counts", "min_cells", "min_counts"])
+def test_filter_genes(array_type, arg: str) -> None:
+    kw = {arg: 100 if arg.startswith("max") else 20}
     adata = pbmc68k_reduced()
     adata.X = adata.raw.X
     adata_casted = adata.copy()
     adata_casted.X = array_type(adata_casted.raw.X)
-    sc.pp.filter_genes(
-        adata,
-        max_cells=max_cells,
-        max_counts=max_counts,
-        min_cells=min_cells,
-        min_counts=min_counts,
-    )
-    sc.pp.filter_genes(
-        adata_casted,
-        max_cells=max_cells,
-        max_counts=max_counts,
-        min_cells=min_cells,
-        min_counts=min_counts,
-    )
+    sc.pp.filter_genes(adata, **kw)
+    sc.pp.filter_genes(adata_casted, **kw)
     adata_casted.X = conv.to_dense(adata_casted.X, to_cpu_memory=True)
     adata.X = conv.to_dense(adata.X)
     assert_allclose(adata_casted.X, adata.X, rtol=1e-5, atol=1e-5)
 
 
 @pytest.mark.parametrize("array_type", ARRAY_TYPES)
-@pytest.mark.parametrize(
-    ("max_genes", "max_counts", "min_genes", "min_counts"),
-    [
-        pytest.param(100, None, None, None, id="max_genes"),
-        pytest.param(None, 100, None, None, id="max_counts"),
-        pytest.param(None, None, 20, None, id="min_genes"),
-        pytest.param(None, None, None, 20, id="min_counts"),
-    ],
-)
-def test_filter_cells(array_type, max_genes, max_counts, min_genes, min_counts):
+@pytest.mark.parametrize("arg", ["max_genes", "max_counts", "min_genes", "min_counts"])
+def test_filter_cells(array_type, arg: str) -> None:
+    kw = {arg: 100 if arg.startswith("max") else 20}
     adata = pbmc68k_reduced()
     adata.X = adata.raw.X
     adata_casted = adata.copy()
     adata_casted.X = array_type(adata_casted.raw.X)
-    sc.pp.filter_cells(
-        adata,
-        max_genes=max_genes,
-        max_counts=max_counts,
-        min_genes=min_genes,
-        min_counts=min_counts,
-    )
-    sc.pp.filter_cells(
-        adata_casted,
-        max_genes=max_genes,
-        max_counts=max_counts,
-        min_genes=min_genes,
-        min_counts=min_counts,
-    )
+    sc.pp.filter_cells(adata, **kw)
+    sc.pp.filter_cells(adata_casted, **kw)
     adata_casted.X = conv.to_dense(adata_casted.X, to_cpu_memory=True)
     adata.X = conv.to_dense(adata.X)
     assert_allclose(adata_casted.X, adata.X, rtol=1e-5, atol=1e-5)
+
+
+@needs.jax
+@pytest.mark.skipif(
+    as_dense_jax_array is None, reason="anndata version doesn’t support jax arrays"
+)
+@pytest.mark.parametrize(
+    "func",
+    [
+        pytest.param(sc.pp.log1p, id="log1p"),
+        pytest.param(lambda a: sc.pp.scale(a, zero_center=True), id="scale"),
+        pytest.param(sc.pp.normalize_total, id="normalize_total"),
+        pytest.param(sc.pp.normalize_shifted_clr, id="normalize_shifted_clr"),
+        pytest.param(lambda a: sc.pp.filter_cells(a, min_genes=1), id="filter_cells"),
+        pytest.param(lambda a: sc.pp.filter_genes(a, min_cells=1), id="filter_genes"),
+    ],
+)
+def test_array_api_type_preserved(func: Callable[[AnnData], None]) -> None:
+    """Functions returning a matrix keep it in the input’s array API namespace."""
+    import jax
+
+    x = np.random.default_rng(0).negative_binomial(2, 0.3, (50, 20)).astype("float32")
+    adata = AnnData(as_dense_jax_array(x))
+    func(adata)
+    assert isinstance(adata.X, jax.Array), type(adata.X)
 
 
 @needs.anndata_acc

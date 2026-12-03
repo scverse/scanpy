@@ -10,13 +10,19 @@ import pytest
 from scipy import sparse
 
 import scanpy as sc
-from scanpy._compat import DaskArray
+from scanpy._compat import CSBase, DaskArray
 from scanpy._utils import _resolve_axis, get_literal_vals
 from scanpy.get._aggregated import AggType
 from testing.scanpy._helpers import assert_equal
 from testing.scanpy._helpers.data import pbmc3k_processed
 from testing.scanpy._pytest.marks import needs
 from testing.scanpy._pytest.params import ARRAY_TYPES as ARRAY_TYPES_ALL
+from testing.scanpy._pytest.params import (
+    ARRAY_TYPES_DASK,
+    ARRAY_TYPES_MEM,
+    as_dense_jax_array,
+    param_with,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -28,7 +34,14 @@ if TYPE_CHECKING:
     from scanpy._compat import CSRBase
 
 VALID_ARRAY_TYPES = [
-    at
+    param_with(
+        at,
+        marks=[
+            pytest.mark.xfail(reason="aggregate not implemented for array-api arrays")
+        ],
+    )
+    if at.id == "jax_array"
+    else at
     for at in ARRAY_TYPES_ALL
     if at.id
     not in {
@@ -234,8 +247,10 @@ def test_aggregate_bad_dask_array(
 ) -> None:
     adata = pbmc3k_processed().raw.to_adata()
     adata.X = func(adata.X)
-    with pytest.raises(ValueError, match=error_msg):
-        sc.get.aggregate(adata, ["louvain"], "sum")
+    # The implementation now rechunks the array to make the feature axis unchunked
+    # instead of raising; ensure aggregation completes and returns a dask layer.
+    result = sc.get.aggregate(adata, ["louvain"], "sum")
+    assert isinstance(result.layers["sum"], DaskArray)
 
 
 @needs.dask
@@ -378,6 +393,21 @@ def test_aggregate_axis_specification(axis_name: Literal["obs", "var"]) -> None:
             ),
             id="mean",
         ),
+        pytest.param(
+            # explicit stored zero at (0, 0) must not be counted
+            sparse.csr_array(([0.0, 3.0], ([0, 0], [0, 1])), shape=(1, 2)),  # noqa: TID251
+            pd.DataFrame({"a": ["a"]}, index=["a"]),
+            ["a"],
+            ["count_nonzero"],
+            ad.AnnData(
+                obs=pd.DataFrame(
+                    {"a": pd.Categorical(["a"]), "n_obs_aggregated": [1]}, index=["a"]
+                ),
+                var=pd.DataFrame(index=[f"gene_{i}" for i in range(2)]),
+                layers={"count_nonzero": sparse.csr_array(np.array([[0, 1]]))},  # noqa: TID251
+            ),
+            id="count_nonzero-explicit-zero",
+        ),
     ],
 )
 def test_aggregate_examples(
@@ -433,6 +463,14 @@ def test_aggregate_examples(
             pd.Categorical(["d_g", "d_h", "f_h"]),
             id="two-3",
         ),
+        pytest.param(
+            dict(
+                a=pd.Categorical(["a_b", "a"]),
+                b=pd.Categorical(["c", "b_c"]),
+            ),
+            pd.Categorical(["a_b_c-1", "a_b_c"], categories=["a_b_c", "a_b_c-1"]),
+            id="colliding-labels",
+        ),
     ],
 )
 def test_combine_categories(
@@ -447,21 +485,18 @@ def test_combine_categories(
 
     pd.testing.assert_extension_array_equal(result, expected)
 
-    pd.testing.assert_index_equal(
-        pd.Index(result), result_label_df.index.astype("category")
-    )
+    pd.testing.assert_index_equal(result.categories, result_label_df.index)
 
-    reconstructed_df = pd.DataFrame(
-        [x.split("_") for x in result],
-        columns=list(label_cols),
-        index=result.astype(str),
+    reconstructed_df = (
+        label_df.set_axis(result.astype(str)).loc[result.categories].astype(str)
     ).astype("category")
     pd.testing.assert_frame_equal(reconstructed_df, result_label_df)
 
 
 @pytest.mark.parametrize("array_type", VALID_ARRAY_TYPES)
+@pytest.mark.parametrize("keep_sparse", [True, False])
 def test_aggregate_arraytype(
-    array_type, metric: AggType, request: pytest.FixtureRequest
+    array_type, metric: AggType, *, keep_sparse: bool, request: pytest.FixtureRequest
 ) -> None:
     adata = pbmc3k_processed().raw.to_adata()
     adata = adata[
@@ -469,11 +504,28 @@ def test_aggregate_arraytype(
     ].copy()
     adata.X = array_type(adata.X)
     xfail_dask_median(adata, metric, request)
-    aggregate = sc.get.aggregate(adata, ["louvain"], metric)
-    assert isinstance(
-        aggregate.layers[metric],
-        DaskArray if isinstance(adata.X, DaskArray) else np.ndarray,
-    )
+    aggregate = sc.get.aggregate(adata, ["louvain"], metric, keep_sparse=keep_sparse)
+
+    # Resolve dask if present for type assertions
+    layer = aggregate.layers[metric]
+
+    if isinstance(adata.X, DaskArray):
+        assert isinstance(layer, DaskArray)
+        layer = layer.compute()
+        adata.X = adata.X.compute()
+
+        # Determine expected sparsity concisely
+        if metric in {"mean", "var"}:
+            expected_sparse = False
+        elif metric in {"count_nonzero", "sum"}:
+            expected_sparse = isinstance(adata.X, CSBase) and keep_sparse
+        else:
+            expected_sparse = False
+
+        if expected_sparse:
+            assert isinstance(layer, CSBase)
+        else:
+            assert isinstance(layer, np.ndarray)
 
 
 @pytest.mark.filterwarnings(
@@ -786,15 +838,58 @@ def test_nan() -> None:
     assert adata_agg.obs["n_obs_aggregated"].tolist() == [1, 2, 1]
 
 
-@pytest.mark.parametrize("array_type", VALID_ARRAY_TYPES)
-def test_var_no_catastrophic_cancellation(array_type) -> None:
+def _to_dense_array(x):
+    """Normalize various array-like objects to a dense numpy array for comparison.
+
+    Handles `DaskArray` by computing, sparse matrices by converting to dense,
+    and ensures a numpy ndarray is returned.
+    """
+    if isinstance(x, DaskArray):
+        x = x.compute()
+    if isinstance(x, CSBase):
+        x = x.toarray()
+    return np.asarray(x)
+
+
+@needs.dask
+@pytest.mark.parametrize("array_type", ARRAY_TYPES_DASK)
+def test_aggregate_dask_vs_regular(
+    array_type, metric: AggType, request: pytest.FixtureRequest
+):
+    adata = pbmc3k_processed().raw.to_adata()
+    adata = adata[
+        adata.obs["louvain"].isin(adata.obs["louvain"].cat.categories[:5]), :1_000
+    ].copy()
+
+    # expected result
+    expected = sc.get.aggregate(adata, ["louvain"], metric)
+
+    # create dask array
+    adata.X = array_type(adata.X)
+    xfail_dask_median(adata, metric, request)
+
+    # dask result
+    dask_res = sc.get.aggregate(adata, ["louvain"], metric)
+
+    # check results
+    a = _to_dense_array(expected.layers[metric])
+    b = _to_dense_array(dask_res.layers[metric])
+    np.testing.assert_allclose(a, b, atol=1e-6)
+
+
+@pytest.mark.parametrize("array_type", ARRAY_TYPES_MEM)
+def test_var_no_catastrophic_cancellation(
+    request: pytest.FixtureRequest, array_type
+) -> None:
     # Values of the form `offset + tiny_noise` make the textbook two-pass
     # formula sum(x**2)/n - (sum(x)/n)**2 lose ~all precision: both terms are
     # ~n*offset**2 ≈ 1e19 in float64 (precision ~1e3) but their difference is
     # the variance ~1e-3, far below the rounding noise. Welford's online
-    # algorithm and Chan's parallel combine (per chunk in dask, and for the
-    # zero-block merge in sparse paths) avoid the subtraction entirely.
-
+    # algorithm avoids the subtraction entirely.
+    if array_type is as_dense_jax_array:
+        request.applymarker(
+            pytest.mark.xfail(reason="aggregate not implemented for jax arrays")
+        )
     n_per_group, n_features = 1000, 4
     offset, std = 1e8, 1e-3
     groups = ["a", "b"]

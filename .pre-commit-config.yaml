@@ -10,21 +10,32 @@ repos:
           - --drop=abstract
         groups: [format]
   - repo: https://github.com/biomejs/pre-commit
-    rev: v2.6.3
+    rev: v2.6.9
     hooks:
       - id: biome-format
         groups: [format]
         exclude: ^\.cruft\.json$ # inconsistent indentation with cruft - file never to be modified manually.
+  - repo: https://github.com/jolars/panache-pre-commit
+    rev: v3.19.0
+    hooks:
+      - id: panache-format
+        groups: [format]
   - repo: https://github.com/tox-dev/pyproject-fmt
-    rev: v2.30.3
+    rev: v2.31.2
     hooks:
       - id: pyproject-fmt
         groups: [format]
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.3
+    rev: v0.17.6
     hooks:
       - id: ruff-check
         args: [--fix, --exit-non-zero-on-fix]
+      # Complexity rules that may not be suppressed inline.
+      # PLR0911 (too many returns) stays suppressible for dispatching `match` statements.
+      - id: ruff-check
+        alias: ruff-complexity
+        name: ruff complexity (noqa not allowed)
+        args: [--ignore-noqa, "--select=PLR0912,PLR0915"]
       - id: ruff-format
         groups: [format]
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -51,7 +62,7 @@ repos:
       - id: no-commit-to-branch
         args: [--branch=main]
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: v1.31.1
+    rev: v1.33.1
     hooks:
       - id: zizmor
         args: [--no-progress, --fix]
