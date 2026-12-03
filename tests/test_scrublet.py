@@ -382,3 +382,30 @@ def test_scrublet_sparse_pca(normalize_variance, dtype, rng_arg, monkeypatch):
     tol = 2e-4 if dtype == np.float32 else 1e-10
     assert_allclose(scrub.manifold_obs_, expected_obs, atol=tol, rtol=tol)
     assert_allclose(scrub.manifold_sim_, expected_sim, atol=tol, rtol=tol)
+
+
+@pytest.mark.parametrize("svd_solver", ["full", "randomized"])
+def test_scrublet_pca_dense_fallback(svd_solver):
+    """Non-ARPACK solvers keep the previous dense conversion path."""
+    from sklearn.decomposition import PCA
+
+    from scanpy._utils.random import _legacy_random_state
+    from scanpy.preprocessing._scrublet import Scrublet, pipeline
+
+    rng = np.random.default_rng(42)
+    obs = sparse.csc_matrix(rng.poisson(0.3, (120, 60)))  # noqa: TID251
+    sim = sparse.csc_matrix(rng.poisson(0.6, (240, 60)))  # noqa: TID251
+    x_obs, x_sim = obs.toarray(), sim.toarray()
+
+    pca = PCA(
+        n_components=10,
+        svd_solver=svd_solver,
+        random_state=_legacy_random_state(np.random.default_rng(0)),
+    ).fit(x_obs)
+
+    scrub = Scrublet(obs)
+    scrub._counts_obs_norm = obs.copy()
+    scrub._counts_sim_norm = sim.copy()
+    pipeline.pca(scrub, 10, svd_solver=svd_solver, rng=np.random.default_rng(0))
+    assert_allclose(scrub.manifold_obs_, pca.transform(x_obs), atol=1e-10, rtol=1e-10)
+    assert_allclose(scrub.manifold_sim_, pca.transform(x_sim), atol=1e-10, rtol=1e-10)
