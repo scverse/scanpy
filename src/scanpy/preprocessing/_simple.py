@@ -998,16 +998,6 @@ def downsample_counts(
     -------
     Returns `None` if the result was written, else the downsampled count matrix.
 
-    Notes
-    -----
-    For sparse ``int64`` counts, sampling without replacement with ``rng``
-    (an integer seed or a :class:`numpy.random.Generator`)
-    samples discarded counts when `total_counts` exceeds half the input total.
-    This preserves the sampling distribution, but changes seeded results and
-    subsequent random draws compared with sampling retained counts directly.
-    Calls using the legacy ``random_state`` argument, or neither argument,
-    retain their previous behavior.
-
     """
     use = _resolve_obs(use)
     x = _get_arr(adata, use)
@@ -1079,20 +1069,7 @@ def _downsample_total_counts[T: (np.ndarray, CSBase)](
     with sparse_as_csr(x) as spc:
         x = spc.x  # we only mutate x, so spc.x receives the changes
         v = x.data if isinstance(x, CSBase) else x.reshape(-1)
-        if (
-            isinstance(x, CSBase)
-            and x.dtype == np.int64
-            and not replace
-            and not isinstance(rng, _LegacyRng)
-            and total_counts > total // 2
-        ):
-            # Complementing a uniform sample without replacement preserves its law.
-            discarded = _downsample_array(
-                v, int(total) - total_counts, rng=rng, replace=False, inplace=False
-            )
-            v -= discarded
-        else:
-            _downsample_array(v, total_counts, rng=rng, replace=replace, inplace=True)
+        _downsample_array(v, total_counts, rng=rng, replace=replace, inplace=True)
         if isinstance(x, np.ndarray) and not np.shares_memory(v, x):
             x[...] = v.reshape(x.shape)
     return spc.x  # use x that was converted back
@@ -1112,10 +1089,22 @@ def _downsample_array(
 
     * total counts in cell must be less than target
     """
+    # legacy RNGs keep sampling the retained counts for reproducibility
+    complement = not replace and not isinstance(rng, _LegacyRng)
     rng = _if_legacy_apply_global(rng)
     # float32 running sums lose integer precision above 2**24
     cumcounts = col.cumsum(dtype=np.float64 if col.dtype.kind == "f" else None)
     total = np.int_(cumcounts[-1])
+    if complement and target > total // 2:
+        # the complement of a uniform sample without replacement is uniform too,
+        # and drawing the smaller set is much cheaper
+        sample = rng.choice(total, total - target, replace=False)
+        sample.sort()
+        discarded = _downsample_array_inner(col, cumcounts, sample, inplace=False)
+        if inplace:
+            col -= discarded
+            return col
+        return col - discarded
     sample = rng.choice(total, target, replace=replace)
     sample.sort()
     return _downsample_array_inner(col, cumcounts, sample, inplace=inplace)
