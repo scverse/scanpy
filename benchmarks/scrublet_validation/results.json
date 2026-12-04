@@ -1,0 +1,3439 @@
+{
+    "environment": {
+        "python": "3.13.16 (main, Oct  3 2026, 01:06:22) [Clang 22.1.3 ]",
+        "platform": "Linux-7.3.4-300.fc45.x86_64-x86_64-with-glibc2.44",
+        "packages": {
+            "scanpy": "1.14.0.dev0",
+            "numpy": "2.5.5",
+            "scipy": "1.18.1",
+            "scikit-learn": "1.9.1",
+            "numba": "0.68.1",
+            "pynndescent": "0.8.0",
+            "anndata": "0.13.4"
+        }
+    },
+    "summary": [
+        {
+            "dataset": "J293t-dm",
+            "variant": "scanpy-baseline",
+            "runs": 6,
+            "seconds": 0.3695440805004182,
+            "peak_rss_mib": 705.51171875,
+            "incremental_rss_mib": 267.41015625,
+            "embedding_seconds": 0.21115496849961346,
+            "pca_seconds": 0.12292003999937151,
+            "neighbors_and_scoring_seconds": 0.019195273500372423,
+            "auroc": 0.5391453524641298,
+            "average_precision": 0.23207636463511752
+        },
+        {
+            "dataset": "J293t-dm",
+            "variant": "scanpy-candidate",
+            "runs": 6,
+            "seconds": 0.23970878700038156,
+            "peak_rss_mib": 555.064453125,
+            "incremental_rss_mib": 117.55078125,
+            "embedding_seconds": 0.08195711849930376,
+            "pca_seconds": 0.07560920549985894,
+            "neighbors_and_scoring_seconds": 0.019994021000456996,
+            "auroc": 0.5391453524641298,
+            "average_precision": 0.23207851169539032
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "variant": "scanpy-baseline",
+            "runs": 6,
+            "seconds": 2.158131021500594,
+            "peak_rss_mib": 983.751953125,
+            "incremental_rss_mib": 549.43359375,
+            "embedding_seconds": 0.8440375095015042,
+            "pca_seconds": 0.5419587515007152,
+            "neighbors_and_scoring_seconds": 1.1888744224997936,
+            "auroc": 0.6987321690790854,
+            "average_precision": 0.19512130430002053
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "variant": "scanpy-candidate",
+            "runs": 6,
+            "seconds": 1.489075169500211,
+            "peak_rss_mib": 621.6640625,
+            "incremental_rss_mib": 187.068359375,
+            "embedding_seconds": 0.13889641249988927,
+            "pca_seconds": 0.13187009900138946,
+            "neighbors_and_scoring_seconds": 1.2029159169997001,
+            "auroc": 0.6987321690790854,
+            "average_precision": 0.19512130430002053
+        },
+        {
+            "dataset": "pbmc-ch",
+            "variant": "scanpy-baseline",
+            "runs": 6,
+            "seconds": 14.099056316501446,
+            "peak_rss_mib": 1408.306640625,
+            "incremental_rss_mib": 924.169921875,
+            "embedding_seconds": 1.4923735499996837,
+            "pca_seconds": 0.968269169999985,
+            "neighbors_and_scoring_seconds": 12.313162273498165,
+            "auroc": 0.7712579092173362,
+            "average_precision": 0.5097970465234141
+        },
+        {
+            "dataset": "pbmc-ch",
+            "variant": "scanpy-candidate",
+            "runs": 6,
+            "seconds": 12.625116806999358,
+            "peak_rss_mib": 1078.67578125,
+            "incremental_rss_mib": 594.373046875,
+            "embedding_seconds": 0.22310071750143834,
+            "pca_seconds": 0.21368464350052818,
+            "neighbors_and_scoring_seconds": 12.093431357501686,
+            "auroc": 0.7712579092173362,
+            "average_precision": 0.5097970465234141
+        }
+    ],
+    "paired_comparisons": [
+        {
+            "dataset": "J293t-dm",
+            "seed": 0,
+            "repeat": 0,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.4614413082274544,
+            "embedding_speedup": 2.388605545983774,
+            "pca_speedup": 1.4367198274607051,
+            "rss_reduction": 0.21288998585651298,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": false,
+            "sim_scores_identical": false,
+            "errors_identical": false,
+            "sim_errors_identical": false,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": false,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.009014423076923073,
+            "sim_scores_max_abs_error": 0.019596864501679717,
+            "manifold_obs_max_abs_error": 2.4368063122892636e-11,
+            "manifold_sim_max_abs_error": 8.97215635120574e-12,
+            "changed_observed_scores": 2,
+            "changed_calls": 0,
+            "auroc_delta": 0.00012996464961534393,
+            "average_precision_delta": 2.147060272794654e-6,
+            "neighbor_set_overlap": 0.9999375,
+            "maximum_changed_neighbor_distance_gap": 1.456458273208064e-13
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 0,
+            "repeat": 1,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.6337847460426511,
+            "embedding_speedup": 2.7353908980419224,
+            "pca_speedup": 1.7191796996906221,
+            "rss_reduction": 0.21613015189162088,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": false,
+            "sim_scores_identical": false,
+            "errors_identical": false,
+            "sim_errors_identical": false,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": false,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.009014423076923073,
+            "sim_scores_max_abs_error": 0.019596864501679717,
+            "manifold_obs_max_abs_error": 2.4368063122892636e-11,
+            "manifold_sim_max_abs_error": 8.97215635120574e-12,
+            "changed_observed_scores": 2,
+            "changed_calls": 0,
+            "auroc_delta": 0.00012996464961534393,
+            "average_precision_delta": 2.147060272794654e-6,
+            "neighbor_set_overlap": 0.9999375,
+            "maximum_changed_neighbor_distance_gap": 1.456458273208064e-13
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 1,
+            "repeat": 0,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.6497786523920825,
+            "embedding_speedup": 2.572067176876297,
+            "pca_speedup": 1.5717726191556252,
+            "rss_reduction": 0.2148899888161756,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": false,
+            "sim_scores_identical": false,
+            "errors_identical": false,
+            "sim_errors_identical": false,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": false,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.005702183121537953,
+            "sim_scores_max_abs_error": 0.005702183121537953,
+            "manifold_obs_max_abs_error": 1.0700773600547109e-11,
+            "manifold_sim_max_abs_error": 3.887556943027448e-12,
+            "changed_observed_scores": 1,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 0.9999583333333333,
+            "maximum_changed_neighbor_distance_gap": 1.1486847759831488e-13
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 1,
+            "repeat": 1,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.477438347694415,
+            "embedding_speedup": 2.5641912974135854,
+            "pca_speedup": 1.5804352293424588,
+            "rss_reduction": 0.21413512588717065,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": false,
+            "sim_scores_identical": false,
+            "errors_identical": false,
+            "sim_errors_identical": false,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": false,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.005702183121537953,
+            "sim_scores_max_abs_error": 0.005702183121537953,
+            "manifold_obs_max_abs_error": 1.0700773600547109e-11,
+            "manifold_sim_max_abs_error": 3.887556943027448e-12,
+            "changed_observed_scores": 1,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 0.9999583333333333,
+            "maximum_changed_neighbor_distance_gap": 1.1486847759831488e-13
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 2,
+            "repeat": 0,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.501439205580778,
+            "embedding_speedup": 2.456788844226076,
+            "pca_speedup": 1.5387943537109547,
+            "rss_reduction": 0.20679351310368665,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 1.566391460983141e-11,
+            "manifold_sim_max_abs_error": 6.31317220722849e-12,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 2,
+            "repeat": 1,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.5954719614651933,
+            "embedding_speedup": 2.7866458026119463,
+            "pca_speedup": 1.792978643257613,
+            "rss_reduction": 0.21467963057296624,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 1.566391460983141e-11,
+            "manifold_sim_max_abs_error": 6.31317220722849e-12,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 0,
+            "repeat": 0,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.4258628168453507,
+            "embedding_speedup": 5.650947886208557,
+            "pca_speedup": 3.9071653669465367,
+            "rss_reduction": 0.3677471353815124,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 1.162581142466479e-11,
+            "manifold_sim_max_abs_error": 9.200640249673597e-12,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 0,
+            "repeat": 1,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.5935056169619395,
+            "embedding_speedup": 6.70211239970813,
+            "pca_speedup": 4.862266453723658,
+            "rss_reduction": 0.36589729826444806,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 1.162581142466479e-11,
+            "manifold_sim_max_abs_error": 9.200640249673597e-12,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 1,
+            "repeat": 0,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.4032192244745436,
+            "embedding_speedup": 5.727462362310194,
+            "pca_speedup": 3.9939021787875406,
+            "rss_reduction": 0.36930367198033154,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 1.1867840044033073e-11,
+            "manifold_sim_max_abs_error": 8.37019342725398e-12,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 1,
+            "repeat": 1,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.457970326874858,
+            "embedding_speedup": 6.4938550355888145,
+            "pca_speedup": 4.104183360370718,
+            "rss_reduction": 0.3698817593698064,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 1.1867840044033073e-11,
+            "manifold_sim_max_abs_error": 8.37019342725398e-12,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 2,
+            "repeat": 0,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.6659925717027546,
+            "embedding_speedup": 7.073006194249888,
+            "pca_speedup": 5.209155124827655,
+            "rss_reduction": 0.36757937374659966,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 3.419131644477602e-11,
+            "manifold_sim_max_abs_error": 2.2025048451723706e-11,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 2,
+            "repeat": 1,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.4299401285357898,
+            "embedding_speedup": 5.8677532823621465,
+            "pca_speedup": 4.130549308806414,
+            "rss_reduction": 0.36886284636011524,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 3.419131644477602e-11,
+            "manifold_sim_max_abs_error": 2.2025048451723706e-11,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 0,
+            "repeat": 0,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.14719484016787,
+            "embedding_speedup": 7.261215638456978,
+            "pca_speedup": 4.550246387432238,
+            "rss_reduction": 0.23432314846672064,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 1.0039413744777903e-11,
+            "manifold_sim_max_abs_error": 6.437517185986508e-12,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 0,
+            "repeat": 1,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.1304515603607763,
+            "embedding_speedup": 6.183965264284769,
+            "pca_speedup": 4.389440340874701,
+            "rss_reduction": 0.2293832505106551,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 1.0039413744777903e-11,
+            "manifold_sim_max_abs_error": 6.437517185986508e-12,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 1,
+            "repeat": 0,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.2028335754710924,
+            "embedding_speedup": 8.238495424141558,
+            "pca_speedup": 6.377649025427603,
+            "rss_reduction": 0.22863633715850173,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 9.173550807872743e-12,
+            "manifold_sim_max_abs_error": 6.6631145045903395e-12,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 1,
+            "repeat": 1,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.1071234584227632,
+            "embedding_speedup": 6.142036641852586,
+            "pca_speedup": 4.3947990220668585,
+            "rss_reduction": 0.23497110067177407,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 9.173550807872743e-12,
+            "manifold_sim_max_abs_error": 6.6631145045903395e-12,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 2,
+            "repeat": 0,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.0424624706214545,
+            "embedding_speedup": 5.902670551495251,
+            "pca_speedup": 4.233802451794416,
+            "rss_reduction": 0.2339951074204124,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 2.589040093425865e-11,
+            "manifold_sim_max_abs_error": 8.22897305852166e-12,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 2,
+            "repeat": 1,
+            "warm": true,
+            "approx": null,
+            "speedup": 1.1145065813997017,
+            "embedding_speedup": 6.538367385225141,
+            "pca_speedup": 4.5951421123730505,
+            "rss_reduction": 0.2343600949486434,
+            "threshold_identical": true,
+            "observed_input_sha256_identical": true,
+            "simulated_input_sha256_identical": true,
+            "backend_identical": true,
+            "rng_states_identical": true,
+            "scores_identical": true,
+            "sim_scores_identical": true,
+            "errors_identical": true,
+            "sim_errors_identical": true,
+            "predictions_identical": true,
+            "parents_identical": true,
+            "neighbors_identical": true,
+            "genes_identical": true,
+            "observed_cell_names_identical": true,
+            "scores_max_abs_error": 0.0,
+            "sim_scores_max_abs_error": 0.0,
+            "manifold_obs_max_abs_error": 2.589040093425865e-11,
+            "manifold_sim_max_abs_error": 8.22897305852166e-12,
+            "changed_observed_scores": 0,
+            "changed_calls": 0,
+            "auroc_delta": 0.0,
+            "average_precision_delta": 0.0,
+            "neighbor_set_overlap": 1.0,
+            "maximum_changed_neighbor_distance_gap": 0.0
+        }
+    ],
+    "runs": [
+        {
+            "dataset": "J293t-dm",
+            "seed": 0,
+            "repeat": 0,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-J293t-dm-0-0-scanpy-baseline-warm.json",
+            "seconds": 0.3509850729988102,
+            "warmup_seconds": 3.9666215279994503,
+            "peak_rss_mib": 704.27734375,
+            "starting_rss_mib": 437.42578125,
+            "incremental_rss_mib": 266.8515625,
+            "auroc": 0.5557288417550426,
+            "average_precision": 0.23207636463511752,
+            "predicted_doublets": 5,
+            "threshold": 0.3191463659675442,
+            "backend": "sklearn.neighbors._graph.KNeighborsTransformer",
+            "valid_cells": 500,
+            "calls_present": true,
+            "selected_genes": 3057,
+            "observed_input_sha256": "a5f51e282d3952d56b004ad4d4d5d98cba64d4631304aecf28435997237cefc6",
+            "simulated_input_sha256": "265b7e0da367a9f68bedd1d18b4f14ea5b4f7d7b6df8b09cdd560b2ba0c2d48b",
+            "phase_peak_rss_mib": {
+                "preprocessing": 554.33203125,
+                "embedding": 704.27734375,
+                "neighbors_and_scoring": 695.51953125,
+                "threshold_and_output": 695.51953125
+            },
+            "rng_states": {
+                "rng_before_pca": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d",
+                "rng_after_pca": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d",
+                "rng_before_neighbors": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d",
+                "rng_after_neighbors": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.10952543100029288,
+            "embedding_seconds": 0.19718631000068854,
+            "neighbors_and_scoring_seconds": 0.018763317999400897
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 0,
+            "repeat": 0,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-J293t-dm-0-0-scanpy-candidate-warm.json",
+            "seconds": 0.24016364599992812,
+            "warmup_seconds": 3.9803228010005114,
+            "peak_rss_mib": 554.34375,
+            "starting_rss_mib": 436.80078125,
+            "incremental_rss_mib": 117.54296875,
+            "auroc": 0.5558588064046579,
+            "average_precision": 0.23207851169539032,
+            "predicted_doublets": 5,
+            "threshold": 0.3191463659675442,
+            "backend": "sklearn.neighbors._graph.KNeighborsTransformer",
+            "valid_cells": 500,
+            "calls_present": true,
+            "selected_genes": 3057,
+            "observed_input_sha256": "a5f51e282d3952d56b004ad4d4d5d98cba64d4631304aecf28435997237cefc6",
+            "simulated_input_sha256": "265b7e0da367a9f68bedd1d18b4f14ea5b4f7d7b6df8b09cdd560b2ba0c2d48b",
+            "phase_peak_rss_mib": {
+                "preprocessing": 554.01171875,
+                "embedding": 554.34375,
+                "neighbors_and_scoring": 554.34375,
+                "threshold_and_output": 554.34375
+            },
+            "rng_states": {
+                "rng_before_pca": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d",
+                "rng_after_pca": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d",
+                "rng_before_neighbors": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d",
+                "rng_after_neighbors": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.07623297800091677,
+            "embedding_seconds": 0.08255289800035825,
+            "neighbors_and_scoring_seconds": 0.020743786000821274
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 0,
+            "repeat": 1,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-J293t-dm-0-1-scanpy-baseline-warm.json",
+            "seconds": 0.3908894179985509,
+            "warmup_seconds": 4.11911916399913,
+            "peak_rss_mib": 709.02734375,
+            "starting_rss_mib": 437.734375,
+            "incremental_rss_mib": 271.29296875,
+            "auroc": 0.5557288417550426,
+            "average_precision": 0.23207636463511752,
+            "predicted_doublets": 5,
+            "threshold": 0.3191463659675442,
+            "backend": "sklearn.neighbors._graph.KNeighborsTransformer",
+            "valid_cells": 500,
+            "calls_present": true,
+            "selected_genes": 3057,
+            "observed_input_sha256": "a5f51e282d3952d56b004ad4d4d5d98cba64d4631304aecf28435997237cefc6",
+            "simulated_input_sha256": "265b7e0da367a9f68bedd1d18b4f14ea5b4f7d7b6df8b09cdd560b2ba0c2d48b",
+            "phase_peak_rss_mib": {
+                "preprocessing": 554.79296875,
+                "embedding": 709.02734375,
+                "neighbors_and_scoring": 697.45703125,
+                "threshold_and_output": 545.98046875
+            },
+            "rng_states": {
+                "rng_before_pca": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d",
+                "rng_after_pca": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d",
+                "rng_before_neighbors": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d",
+                "rng_after_neighbors": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.13256662400090136,
+            "embedding_seconds": 0.2277562149993173,
+            "neighbors_and_scoring_seconds": 0.019182989999535494
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 0,
+            "repeat": 1,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-J293t-dm-0-1-scanpy-candidate-warm.json",
+            "seconds": 0.239253928000835,
+            "warmup_seconds": 4.06311014199855,
+            "peak_rss_mib": 555.78515625,
+            "starting_rss_mib": 438.20703125,
+            "incremental_rss_mib": 117.578125,
+            "auroc": 0.5558588064046579,
+            "average_precision": 0.23207851169539032,
+            "predicted_doublets": 5,
+            "threshold": 0.3191463659675442,
+            "backend": "sklearn.neighbors._graph.KNeighborsTransformer",
+            "valid_cells": 500,
+            "calls_present": true,
+            "selected_genes": 3057,
+            "observed_input_sha256": "a5f51e282d3952d56b004ad4d4d5d98cba64d4631304aecf28435997237cefc6",
+            "simulated_input_sha256": "265b7e0da367a9f68bedd1d18b4f14ea5b4f7d7b6df8b09cdd560b2ba0c2d48b",
+            "phase_peak_rss_mib": {
+                "preprocessing": 555.40625,
+                "embedding": 555.78515625,
+                "neighbors_and_scoring": 555.78515625,
+                "threshold_and_output": 555.78515625
+            },
+            "rng_states": {
+                "rng_before_pca": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d",
+                "rng_after_pca": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d",
+                "rng_before_neighbors": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d",
+                "rng_after_neighbors": "e55315807784f7816adfd723949ba858d4704c2af81abc72ac5feeec91e5d96d"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.07711039400055597,
+            "embedding_seconds": 0.08326276700063318,
+            "neighbors_and_scoring_seconds": 0.019362458999239607
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 1,
+            "repeat": 0,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-J293t-dm-1-0-scanpy-baseline-warm.json",
+            "seconds": 0.39900066799964407,
+            "warmup_seconds": 4.117376865000551,
+            "peak_rss_mib": 705.5390625,
+            "starting_rss_mib": 438.35546875,
+            "incremental_rss_mib": 267.18359375,
+            "auroc": 0.5391453524641298,
+            "average_precision": 0.2336369442442551,
+            "predicted_doublets": 10,
+            "threshold": 0.2769502545162276,
+            "backend": "sklearn.neighbors._graph.KNeighborsTransformer",
+            "valid_cells": 500,
+            "calls_present": true,
+            "selected_genes": 3057,
+            "observed_input_sha256": "a5f51e282d3952d56b004ad4d4d5d98cba64d4631304aecf28435997237cefc6",
+            "simulated_input_sha256": "5857cb2351ca70668e4f81d5c2a8418fe5fbc458a3deff0b5010b7e22431b6ca",
+            "phase_peak_rss_mib": {
+                "preprocessing": 555.2578125,
+                "embedding": 705.5390625,
+                "neighbors_and_scoring": 696.55078125,
+                "threshold_and_output": 545.078125
+            },
+            "rng_states": {
+                "rng_before_pca": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2",
+                "rng_after_pca": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2",
+                "rng_before_neighbors": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2",
+                "rng_after_neighbors": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.12793353800225304,
+            "embedding_seconds": 0.22631201900003362,
+            "neighbors_and_scoring_seconds": 0.019606538997322787
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 1,
+            "repeat": 0,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-J293t-dm-1-0-scanpy-candidate-warm.json",
+            "seconds": 0.24185103099807748,
+            "warmup_seconds": 4.149011980000068,
+            "peak_rss_mib": 553.92578125,
+            "starting_rss_mib": 436.51171875,
+            "incremental_rss_mib": 117.4140625,
+            "auroc": 0.5391453524641298,
+            "average_precision": 0.2336369442442551,
+            "predicted_doublets": 10,
+            "threshold": 0.2769502545162276,
+            "backend": "sklearn.neighbors._graph.KNeighborsTransformer",
+            "valid_cells": 500,
+            "calls_present": true,
+            "selected_genes": 3057,
+            "observed_input_sha256": "a5f51e282d3952d56b004ad4d4d5d98cba64d4631304aecf28435997237cefc6",
+            "simulated_input_sha256": "5857cb2351ca70668e4f81d5c2a8418fe5fbc458a3deff0b5010b7e22431b6ca",
+            "phase_peak_rss_mib": {
+                "preprocessing": 553.703125,
+                "embedding": 553.92578125,
+                "neighbors_and_scoring": 553.92578125,
+                "threshold_and_output": 553.92578125
+            },
+            "rng_states": {
+                "rng_before_pca": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2",
+                "rng_after_pca": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2",
+                "rng_before_neighbors": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2",
+                "rng_after_neighbors": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.08139443100299104,
+            "embedding_seconds": 0.08798837799986359,
+            "neighbors_and_scoring_seconds": 0.021661548998963553
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 1,
+            "repeat": 1,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-J293t-dm-1-1-scanpy-baseline-warm.json",
+            "seconds": 0.3624413090001326,
+            "warmup_seconds": 4.183748970001034,
+            "peak_rss_mib": 707.7890625,
+            "starting_rss_mib": 438.3828125,
+            "incremental_rss_mib": 269.40625,
+            "auroc": 0.5391453524641298,
+            "average_precision": 0.2336369442442551,
+            "predicted_doublets": 10,
+            "threshold": 0.2769502545162276,
+            "backend": "sklearn.neighbors._graph.KNeighborsTransformer",
+            "valid_cells": 500,
+            "calls_present": true,
+            "selected_genes": 3057,
+            "observed_input_sha256": "a5f51e282d3952d56b004ad4d4d5d98cba64d4631304aecf28435997237cefc6",
+            "simulated_input_sha256": "5857cb2351ca70668e4f81d5c2a8418fe5fbc458a3deff0b5010b7e22431b6ca",
+            "phase_peak_rss_mib": {
+                "preprocessing": 555.4453125,
+                "embedding": 707.7890625,
+                "neighbors_and_scoring": 696.76953125,
+                "threshold_and_output": 696.76953125
+            },
+            "rng_states": {
+                "rng_before_pca": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2",
+                "rng_after_pca": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2",
+                "rng_before_neighbors": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2",
+                "rng_after_neighbors": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.11850961999880383,
+            "embedding_seconds": 0.2080008849989099,
+            "neighbors_and_scoring_seconds": 0.020466112000576686
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 1,
+            "repeat": 1,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-J293t-dm-1-1-scanpy-candidate-warm.json",
+            "seconds": 0.24531738299992867,
+            "warmup_seconds": 4.243894952000119,
+            "peak_rss_mib": 556.2265625,
+            "starting_rss_mib": 438.66796875,
+            "incremental_rss_mib": 117.55859375,
+            "auroc": 0.5391453524641298,
+            "average_precision": 0.2336369442442551,
+            "predicted_doublets": 10,
+            "threshold": 0.2769502545162276,
+            "backend": "sklearn.neighbors._graph.KNeighborsTransformer",
+            "valid_cells": 500,
+            "calls_present": true,
+            "selected_genes": 3057,
+            "observed_input_sha256": "a5f51e282d3952d56b004ad4d4d5d98cba64d4631304aecf28435997237cefc6",
+            "simulated_input_sha256": "5857cb2351ca70668e4f81d5c2a8418fe5fbc458a3deff0b5010b7e22431b6ca",
+            "phase_peak_rss_mib": {
+                "preprocessing": 555.87890625,
+                "embedding": 556.2265625,
+                "neighbors_and_scoring": 556.2265625,
+                "threshold_and_output": 556.2265625
+            },
+            "rng_states": {
+                "rng_before_pca": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2",
+                "rng_after_pca": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2",
+                "rng_before_neighbors": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2",
+                "rng_after_neighbors": "07181e60906adc6dff5b05c96a95429fc23c7825a2ab57ef5d8add99b698d0b2"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.07498543299880112,
+            "embedding_seconds": 0.0811175379967608,
+            "neighbors_and_scoring_seconds": 0.019773304000409553
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 2,
+            "repeat": 0,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-J293t-dm-2-0-scanpy-baseline-warm.json",
+            "seconds": 0.3574996099996497,
+            "warmup_seconds": 4.157336553998903,
+            "peak_rss_mib": 700.69140625,
+            "starting_rss_mib": 439.02734375,
+            "incremental_rss_mib": 261.6640625,
+            "auroc": 0.5173892701185278,
+            "average_precision": 0.20337318320524986,
+            "predicted_doublets": 6,
+            "threshold": 0.3266708877060439,
+            "backend": "sklearn.neighbors._graph.KNeighborsTransformer",
+            "valid_cells": 500,
+            "calls_present": true,
+            "selected_genes": 3057,
+            "observed_input_sha256": "a5f51e282d3952d56b004ad4d4d5d98cba64d4631304aecf28435997237cefc6",
+            "simulated_input_sha256": "d6a2768be48ba768b8ef3e780b1ff5200f2b838ae96a0c6a033206c0ffecf025",
+            "phase_peak_rss_mib": {
+                "preprocessing": 555.94140625,
+                "embedding": 700.69140625,
+                "neighbors_and_scoring": 697.515625,
+                "threshold_and_output": 546.04296875
+            },
+            "rng_states": {
+                "rng_before_pca": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b",
+                "rng_after_pca": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b",
+                "rng_before_neighbors": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b",
+                "rng_after_neighbors": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.11513897800250561,
+            "embedding_seconds": 0.19988763000219478,
+            "neighbors_and_scoring_seconds": 0.018989423999300925
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 2,
+            "repeat": 0,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-J293t-dm-2-0-scanpy-candidate-warm.json",
+            "seconds": 0.23810461900211521,
+            "warmup_seconds": 4.190956925998762,
+            "peak_rss_mib": 555.79296875,
+            "starting_rss_mib": 438.26953125,
+            "incremental_rss_mib": 117.5234375,
+            "auroc": 0.5173892701185278,
+            "average_precision": 0.20337318320524986,
+            "predicted_doublets": 6,
+            "threshold": 0.3266708877060439,
+            "backend": "sklearn.neighbors._graph.KNeighborsTransformer",
+            "valid_cells": 500,
+            "calls_present": true,
+            "selected_genes": 3057,
+            "observed_input_sha256": "a5f51e282d3952d56b004ad4d4d5d98cba64d4631304aecf28435997237cefc6",
+            "simulated_input_sha256": "d6a2768be48ba768b8ef3e780b1ff5200f2b838ae96a0c6a033206c0ffecf025",
+            "phase_peak_rss_mib": {
+                "preprocessing": 555.48046875,
+                "embedding": 555.79296875,
+                "neighbors_and_scoring": 555.79296875,
+                "threshold_and_output": 555.79296875
+            },
+            "rng_states": {
+                "rng_before_pca": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b",
+                "rng_after_pca": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b",
+                "rng_before_neighbors": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b",
+                "rng_after_neighbors": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.07482414900005097,
+            "embedding_seconds": 0.08136133899824927,
+            "neighbors_and_scoring_seconds": 0.02021473800050444
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 2,
+            "repeat": 1,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-J293t-dm-2-1-scanpy-baseline-warm.json",
+            "seconds": 0.3766468520007038,
+            "warmup_seconds": 4.253941135000787,
+            "peak_rss_mib": 705.484375,
+            "starting_rss_mib": 437.84765625,
+            "incremental_rss_mib": 267.63671875,
+            "auroc": 0.5173892701185278,
+            "average_precision": 0.20337318320524986,
+            "predicted_doublets": 6,
+            "threshold": 0.3266708877060439,
+            "backend": "sklearn.neighbors._graph.KNeighborsTransformer",
+            "valid_cells": 500,
+            "calls_present": true,
+            "selected_genes": 3057,
+            "observed_input_sha256": "a5f51e282d3952d56b004ad4d4d5d98cba64d4631304aecf28435997237cefc6",
+            "simulated_input_sha256": "d6a2768be48ba768b8ef3e780b1ff5200f2b838ae96a0c6a033206c0ffecf025",
+            "phase_peak_rss_mib": {
+                "preprocessing": 554.75390625,
+                "embedding": 705.484375,
+                "neighbors_and_scoring": 696.2890625,
+                "threshold_and_output": 696.2890625
+            },
+            "rng_states": {
+                "rng_before_pca": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b",
+                "rng_after_pca": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b",
+                "rng_before_neighbors": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b",
+                "rng_after_neighbors": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.1273304599999392,
+            "embedding_seconds": 0.21430905200031702,
+            "neighbors_and_scoring_seconds": 0.019207557001209352
+        },
+        {
+            "dataset": "J293t-dm",
+            "seed": 2,
+            "repeat": 1,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-J293t-dm-2-1-scanpy-candidate-warm.json",
+            "seconds": 0.23607237300166162,
+            "warmup_seconds": 4.093435734001105,
+            "peak_rss_mib": 554.03125,
+            "starting_rss_mib": 436.36328125,
+            "incremental_rss_mib": 117.66796875,
+            "auroc": 0.5173892701185278,
+            "average_precision": 0.20337318320524986,
+            "predicted_doublets": 6,
+            "threshold": 0.3266708877060439,
+            "backend": "sklearn.neighbors._graph.KNeighborsTransformer",
+            "valid_cells": 500,
+            "calls_present": true,
+            "selected_genes": 3057,
+            "observed_input_sha256": "a5f51e282d3952d56b004ad4d4d5d98cba64d4631304aecf28435997237cefc6",
+            "simulated_input_sha256": "d6a2768be48ba768b8ef3e780b1ff5200f2b838ae96a0c6a033206c0ffecf025",
+            "phase_peak_rss_mib": {
+                "preprocessing": 553.71875,
+                "embedding": 554.03125,
+                "neighbors_and_scoring": 554.03125,
+                "threshold_and_output": 554.03125
+            },
+            "rng_states": {
+                "rng_before_pca": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b",
+                "rng_after_pca": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b",
+                "rng_before_neighbors": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b",
+                "rng_after_neighbors": "140268303935bca0b243411d4c08f0a311cbc0ab3c5cc71238bd55e821a0cb4b"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.07101616100044339,
+            "embedding_seconds": 0.07690573800209677,
+            "neighbors_and_scoring_seconds": 0.018830273998901248
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 0,
+            "repeat": 0,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-1A-dm-0-0-scanpy-baseline-warm.json",
+            "seconds": 2.123910717000399,
+            "warmup_seconds": 3.9294392820011126,
+            "peak_rss_mib": 983.8515625,
+            "starting_rss_mib": 434.4140625,
+            "incremental_rss_mib": 549.4375,
+            "auroc": 0.6986967694566814,
+            "average_precision": 0.18797223064984453,
+            "predicted_doublets": 4,
+            "threshold": 0.678906128986752,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 3298,
+            "calls_present": true,
+            "selected_genes": 1314,
+            "observed_input_sha256": "ebc9abef911c2635367a727543dd05ddf1b1952a9302603d88bb47b8e589c4d1",
+            "simulated_input_sha256": "eba351c540717cb97d10f4dfe98e187cc3d96c9a14f9eb259a4c4949922a5920",
+            "phase_peak_rss_mib": {
+                "preprocessing": 537.31640625,
+                "embedding": 983.8515625,
+                "neighbors_and_scoring": 761.59765625,
+                "threshold_and_output": 538.92578125
+            },
+            "rng_states": {
+                "rng_before_pca": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362",
+                "rng_after_pca": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362",
+                "rng_before_neighbors": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362",
+                "rng_after_neighbors": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.5335690899992187,
+            "embedding_seconds": 0.80948775700017,
+            "neighbors_and_scoring_seconds": 1.1785400549997576
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 0,
+            "repeat": 0,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-1A-dm-0-0-scanpy-candidate-warm.json",
+            "seconds": 1.489561753001908,
+            "warmup_seconds": 4.056334451001021,
+            "peak_rss_mib": 622.04296875,
+            "starting_rss_mib": 434.31640625,
+            "incremental_rss_mib": 187.7265625,
+            "auroc": 0.6986967694566814,
+            "average_precision": 0.18797223064984453,
+            "predicted_doublets": 4,
+            "threshold": 0.678906128986752,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 3298,
+            "calls_present": true,
+            "selected_genes": 1314,
+            "observed_input_sha256": "ebc9abef911c2635367a727543dd05ddf1b1952a9302603d88bb47b8e589c4d1",
+            "simulated_input_sha256": "eba351c540717cb97d10f4dfe98e187cc3d96c9a14f9eb259a4c4949922a5920",
+            "phase_peak_rss_mib": {
+                "preprocessing": 539.76171875,
+                "embedding": 546.8046875,
+                "neighbors_and_scoring": 622.04296875,
+                "threshold_and_output": 557.7265625
+            },
+            "rng_states": {
+                "rng_before_pca": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362",
+                "rng_after_pca": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362",
+                "rng_before_neighbors": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362",
+                "rng_after_neighbors": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.1365616860020964,
+            "embedding_seconds": 0.14324813700295635,
+            "neighbors_and_scoring_seconds": 1.2082628300013312
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 0,
+            "repeat": 1,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-1A-dm-0-1-scanpy-baseline-warm.json",
+            "seconds": 2.3060874350012455,
+            "warmup_seconds": 4.154307937002159,
+            "peak_rss_mib": 982.44140625,
+            "starting_rss_mib": 433.3359375,
+            "incremental_rss_mib": 549.10546875,
+            "auroc": 0.6986967694566814,
+            "average_precision": 0.18797223064984453,
+            "predicted_doublets": 4,
+            "threshold": 0.678906128986752,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 3298,
+            "calls_present": true,
+            "selected_genes": 1314,
+            "observed_input_sha256": "ebc9abef911c2635367a727543dd05ddf1b1952a9302603d88bb47b8e589c4d1",
+            "simulated_input_sha256": "eba351c540717cb97d10f4dfe98e187cc3d96c9a14f9eb259a4c4949922a5920",
+            "phase_peak_rss_mib": {
+                "preprocessing": 541.55078125,
+                "embedding": 982.44140625,
+                "neighbors_and_scoring": 760.515625,
+                "threshold_and_output": 537.84375
+            },
+            "rng_states": {
+                "rng_before_pca": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362",
+                "rng_after_pca": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362",
+                "rng_before_neighbors": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362",
+                "rng_after_neighbors": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.6379874919985014,
+            "embedding_seconds": 0.9261131319981359,
+            "neighbors_and_scoring_seconds": 1.2332886289987073
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 0,
+            "repeat": 1,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-1A-dm-0-1-scanpy-candidate-warm.json",
+            "seconds": 1.4471787299989955,
+            "warmup_seconds": 4.086178794997977,
+            "peak_rss_mib": 622.96875,
+            "starting_rss_mib": 435.30859375,
+            "incremental_rss_mib": 187.66015625,
+            "auroc": 0.6986967694566814,
+            "average_precision": 0.18797223064984453,
+            "predicted_doublets": 4,
+            "threshold": 0.678906128986752,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 3298,
+            "calls_present": true,
+            "selected_genes": 1314,
+            "observed_input_sha256": "ebc9abef911c2635367a727543dd05ddf1b1952a9302603d88bb47b8e589c4d1",
+            "simulated_input_sha256": "eba351c540717cb97d10f4dfe98e187cc3d96c9a14f9eb259a4c4949922a5920",
+            "phase_peak_rss_mib": {
+                "preprocessing": 548.4921875,
+                "embedding": 547.73046875,
+                "neighbors_and_scoring": 622.96875,
+                "threshold_and_output": 558.65234375
+            },
+            "rng_states": {
+                "rng_before_pca": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362",
+                "rng_after_pca": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362",
+                "rng_before_neighbors": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362",
+                "rng_after_neighbors": "f5764fba6320a21065b3c37e27cf0b3d0040fd3703fa09c07254db40bc392362"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.13121195600251667,
+            "embedding_seconds": 0.13818227400042815,
+            "neighbors_and_scoring_seconds": 1.1755353730004572
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 1,
+            "repeat": 0,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-1A-dm-1-0-scanpy-baseline-warm.json",
+            "seconds": 2.1082603560025746,
+            "warmup_seconds": 3.9469428219999827,
+            "peak_rss_mib": 985.078125,
+            "starting_rss_mib": 435.3828125,
+            "incremental_rss_mib": 549.6953125,
+            "auroc": 0.6987321690790854,
+            "average_precision": 0.19752576088448662,
+            "predicted_doublets": 3,
+            "threshold": 0.6669988365786106,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 3298,
+            "calls_present": true,
+            "selected_genes": 1314,
+            "observed_input_sha256": "ebc9abef911c2635367a727543dd05ddf1b1952a9302603d88bb47b8e589c4d1",
+            "simulated_input_sha256": "5278273f9a2182fa795e23791be01c01c96191ad69709e480767285e2eeca5f9",
+            "phase_peak_rss_mib": {
+                "preprocessing": 538.56640625,
+                "embedding": 985.078125,
+                "neighbors_and_scoring": 760.83984375,
+                "threshold_and_output": 689.01171875
+            },
+            "rng_states": {
+                "rng_before_pca": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063",
+                "rng_after_pca": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063",
+                "rng_before_neighbors": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063",
+                "rng_after_neighbors": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.5192735860000539,
+            "embedding_seconds": 0.7851898829976562,
+            "neighbors_and_scoring_seconds": 1.1911516209984256
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 1,
+            "repeat": 0,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-1A-dm-1-0-scanpy-candidate-warm.json",
+            "seconds": 1.5024454619997414,
+            "warmup_seconds": 4.299023011997633,
+            "peak_rss_mib": 621.28515625,
+            "starting_rss_mib": 435.20703125,
+            "incremental_rss_mib": 186.078125,
+            "auroc": 0.6987321690790854,
+            "average_precision": 0.19752576088448662,
+            "predicted_doublets": 3,
+            "threshold": 0.6669988365786106,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 3298,
+            "calls_present": true,
+            "selected_genes": 1314,
+            "observed_input_sha256": "ebc9abef911c2635367a727543dd05ddf1b1952a9302603d88bb47b8e589c4d1",
+            "simulated_input_sha256": "5278273f9a2182fa795e23791be01c01c96191ad69709e480767285e2eeca5f9",
+            "phase_peak_rss_mib": {
+                "preprocessing": 547.3828125,
+                "embedding": 548.09375,
+                "neighbors_and_scoring": 621.28515625,
+                "threshold_and_output": 558.953125
+            },
+            "rng_states": {
+                "rng_before_pca": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063",
+                "rng_after_pca": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063",
+                "rng_before_neighbors": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063",
+                "rng_after_neighbors": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.13001660099689616,
+            "embedding_seconds": 0.1370921069974429,
+            "neighbors_and_scoring_seconds": 1.2191834240002208
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 1,
+            "repeat": 1,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-1A-dm-1-1-scanpy-baseline-warm.json",
+            "seconds": 2.187669489001564,
+            "warmup_seconds": 4.108245939998596,
+            "peak_rss_mib": 984.81640625,
+            "starting_rss_mib": 435.328125,
+            "incremental_rss_mib": 549.48828125,
+            "auroc": 0.6987321690790854,
+            "average_precision": 0.19752576088448662,
+            "predicted_doublets": 3,
+            "threshold": 0.6669988365786106,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 3298,
+            "calls_present": true,
+            "selected_genes": 1314,
+            "observed_input_sha256": "ebc9abef911c2635367a727543dd05ddf1b1952a9302603d88bb47b8e589c4d1",
+            "simulated_input_sha256": "5278273f9a2182fa795e23791be01c01c96191ad69709e480767285e2eeca5f9",
+            "phase_peak_rss_mib": {
+                "preprocessing": 547.203125,
+                "embedding": 984.81640625,
+                "neighbors_and_scoring": 760.515625,
+                "threshold_and_output": 539.953125
+            },
+            "rng_states": {
+                "rng_before_pca": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063",
+                "rng_after_pca": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063",
+                "rng_before_neighbors": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063",
+                "rng_after_neighbors": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.5191319190016657,
+            "embedding_seconds": 0.8639899570007401,
+            "neighbors_and_scoring_seconds": 1.1865972240011615
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 1,
+            "repeat": 1,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-1A-dm-1-1-scanpy-candidate-warm.json",
+            "seconds": 1.5004897210019408,
+            "warmup_seconds": 4.221461487002671,
+            "peak_rss_mib": 620.55078125,
+            "starting_rss_mib": 434.53125,
+            "incremental_rss_mib": 186.01953125,
+            "auroc": 0.6987321690790854,
+            "average_precision": 0.19752576088448662,
+            "predicted_doublets": 3,
+            "threshold": 0.6669988365786106,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 3298,
+            "calls_present": true,
+            "selected_genes": 1314,
+            "observed_input_sha256": "ebc9abef911c2635367a727543dd05ddf1b1952a9302603d88bb47b8e589c4d1",
+            "simulated_input_sha256": "5278273f9a2182fa795e23791be01c01c96191ad69709e480767285e2eeca5f9",
+            "phase_peak_rss_mib": {
+                "preprocessing": 546.98046875,
+                "embedding": 547.359375,
+                "neighbors_and_scoring": 620.55078125,
+                "threshold_and_output": 558.21875
+            },
+            "rng_states": {
+                "rng_before_pca": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063",
+                "rng_after_pca": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063",
+                "rng_before_neighbors": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063",
+                "rng_after_neighbors": "26cf33ad95f808892ee9d9c6d82bce1754c28953bd74a7abdc906713eada8063"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.1264884810007061,
+            "embedding_seconds": 0.13304731199968955,
+            "neighbors_and_scoring_seconds": 1.2289409020013409
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 2,
+            "repeat": 0,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-1A-dm-2-0-scanpy-baseline-warm.json",
+            "seconds": 2.3738911530017504,
+            "warmup_seconds": 4.284896827997727,
+            "peak_rss_mib": 983.65234375,
+            "starting_rss_mib": 434.22265625,
+            "incremental_rss_mib": 549.4296875,
+            "auroc": 0.705899937067338,
+            "average_precision": 0.19512130430002053,
+            "predicted_doublets": 3,
+            "threshold": 0.6679301575731683,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 3298,
+            "calls_present": true,
+            "selected_genes": 1314,
+            "observed_input_sha256": "ebc9abef911c2635367a727543dd05ddf1b1952a9302603d88bb47b8e589c4d1",
+            "simulated_input_sha256": "ace54d4c5641b421300131b3aaf0f6429475b35355a6767e409d26d26d5b92d8",
+            "phase_peak_rss_mib": {
+                "preprocessing": 537.27734375,
+                "embedding": 983.65234375,
+                "neighbors_and_scoring": 760.71875,
+                "threshold_and_output": 538.7890625
+            },
+            "rng_states": {
+                "rng_before_pca": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769",
+                "rng_after_pca": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769",
+                "rng_before_neighbors": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769",
+                "rng_after_neighbors": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.6903601710000657,
+            "embedding_seconds": 0.9874662920010451,
+            "neighbors_and_scoring_seconds": 1.239137448999827
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 2,
+            "repeat": 0,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-1A-dm-2-0-scanpy-candidate-warm.json",
+            "seconds": 1.4249110070013558,
+            "warmup_seconds": 4.012687542999629,
+            "peak_rss_mib": 622.08203125,
+            "starting_rss_mib": 434.984375,
+            "incremental_rss_mib": 187.09765625,
+            "auroc": 0.705899937067338,
+            "average_precision": 0.19512130430002053,
+            "predicted_doublets": 3,
+            "threshold": 0.6679301575731683,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 3298,
+            "calls_present": true,
+            "selected_genes": 1314,
+            "observed_input_sha256": "ebc9abef911c2635367a727543dd05ddf1b1952a9302603d88bb47b8e589c4d1",
+            "simulated_input_sha256": "ace54d4c5641b421300131b3aaf0f6429475b35355a6767e409d26d26d5b92d8",
+            "phase_peak_rss_mib": {
+                "preprocessing": 538.171875,
+                "embedding": 547.5234375,
+                "neighbors_and_scoring": 622.08203125,
+                "threshold_and_output": 557.70703125
+            },
+            "rng_states": {
+                "rng_before_pca": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769",
+                "rng_after_pca": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769",
+                "rng_before_neighbors": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769",
+                "rng_after_neighbors": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.13252824200026225,
+            "embedding_seconds": 0.13961055099935038,
+            "neighbors_and_scoring_seconds": 1.1518327220001083
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 2,
+            "repeat": 1,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-1A-dm-2-1-scanpy-baseline-warm.json",
+            "seconds": 2.128592553999624,
+            "warmup_seconds": 4.140635649000615,
+            "peak_rss_mib": 983.30078125,
+            "starting_rss_mib": 434.01953125,
+            "incremental_rss_mib": 549.28125,
+            "auroc": 0.705899937067338,
+            "average_precision": 0.19512130430002053,
+            "predicted_doublets": 3,
+            "threshold": 0.6679301575731683,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 3298,
+            "calls_present": true,
+            "selected_genes": 1314,
+            "observed_input_sha256": "ebc9abef911c2635367a727543dd05ddf1b1952a9302603d88bb47b8e589c4d1",
+            "simulated_input_sha256": "ace54d4c5641b421300131b3aaf0f6429475b35355a6767e409d26d26d5b92d8",
+            "phase_peak_rss_mib": {
+                "preprocessing": 536.91796875,
+                "embedding": 983.30078125,
+                "neighbors_and_scoring": 760.3671875,
+                "threshold_and_output": 538.375
+            },
+            "rng_states": {
+                "rng_before_pca": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769",
+                "rng_after_pca": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769",
+                "rng_before_neighbors": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769",
+                "rng_after_neighbors": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.5503484130022116,
+            "embedding_seconds": 0.8240850620022684,
+            "neighbors_and_scoring_seconds": 1.1653145400014182
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "seed": 2,
+            "repeat": 1,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-1A-dm-2-1-scanpy-candidate-warm.json",
+            "seconds": 1.4885885859985137,
+            "warmup_seconds": 4.224291908998566,
+            "peak_rss_mib": 620.59765625,
+            "starting_rss_mib": 433.55859375,
+            "incremental_rss_mib": 187.0390625,
+            "auroc": 0.705899937067338,
+            "average_precision": 0.19512130430002053,
+            "predicted_doublets": 3,
+            "threshold": 0.6679301575731683,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 3298,
+            "calls_present": true,
+            "selected_genes": 1314,
+            "observed_input_sha256": "ebc9abef911c2635367a727543dd05ddf1b1952a9302603d88bb47b8e589c4d1",
+            "simulated_input_sha256": "ace54d4c5641b421300131b3aaf0f6429475b35355a6767e409d26d26d5b92d8",
+            "phase_peak_rss_mib": {
+                "preprocessing": 536.765625,
+                "embedding": 546.03515625,
+                "neighbors_and_scoring": 620.59765625,
+                "threshold_and_output": 556.8984375
+            },
+            "rng_states": {
+                "rng_before_pca": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769",
+                "rng_after_pca": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769",
+                "rng_before_neighbors": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769",
+                "rng_after_neighbors": "8fc88690400718eda7464631c4edb626f99e1fae5315f8374fc05422f247a769"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.13323855300041032,
+            "embedding_seconds": 0.14044303199989372,
+            "neighbors_and_scoring_seconds": 1.197569003998069
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 0,
+            "repeat": 0,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-ch-0-0-scanpy-baseline-warm.json",
+            "seconds": 14.479424359000404,
+            "warmup_seconds": 4.152526585003216,
+            "peak_rss_mib": 1407.828125,
+            "starting_rss_mib": 484.0,
+            "incremental_rss_mib": 923.828125,
+            "auroc": 0.7702947325295617,
+            "average_precision": 0.5088311123771332,
+            "predicted_doublets": 1602,
+            "threshold": 0.24529760498969377,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 15272,
+            "calls_present": true,
+            "selected_genes": 395,
+            "observed_input_sha256": "984e683fa560c427d64728ebcad60da4a88e6e197aa3b8745b6feac5af0e9528",
+            "simulated_input_sha256": "1862284c4fbbfbcaca6d897ad6604609c85ef722c95320477cdad9d477940d7b",
+            "phase_peak_rss_mib": {
+                "preprocessing": 876.26171875,
+                "embedding": 1407.828125,
+                "neighbors_and_scoring": 1267.98828125,
+                "threshold_and_output": 1060.88671875
+            },
+            "rng_states": {
+                "rng_before_pca": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd",
+                "rng_after_pca": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd",
+                "rng_before_neighbors": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd",
+                "rng_after_neighbors": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.9569568619990605,
+            "embedding_seconds": 1.5966829459975997,
+            "neighbors_and_scoring_seconds": 12.574437975003093
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 0,
+            "repeat": 0,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-ch-0-0-scanpy-candidate-warm.json",
+            "seconds": 12.621591251998325,
+            "warmup_seconds": 4.07892319000166,
+            "peak_rss_mib": 1077.94140625,
+            "starting_rss_mib": 483.921875,
+            "incremental_rss_mib": 594.01953125,
+            "auroc": 0.7702947325295617,
+            "average_precision": 0.5088311123771332,
+            "predicted_doublets": 1602,
+            "threshold": 0.24529760498969377,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 15272,
+            "calls_present": true,
+            "selected_genes": 395,
+            "observed_input_sha256": "984e683fa560c427d64728ebcad60da4a88e6e197aa3b8745b6feac5af0e9528",
+            "simulated_input_sha256": "1862284c4fbbfbcaca6d897ad6604609c85ef722c95320477cdad9d477940d7b",
+            "phase_peak_rss_mib": {
+                "preprocessing": 877.2578125,
+                "embedding": 788.39453125,
+                "neighbors_and_scoring": 1077.94140625,
+                "threshold_and_output": 851.328125
+            },
+            "rng_states": {
+                "rng_before_pca": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd",
+                "rng_after_pca": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd",
+                "rng_before_neighbors": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd",
+                "rng_after_neighbors": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.2103088010007923,
+            "embedding_seconds": 0.21989196100184927,
+            "neighbors_and_scoring_seconds": 12.089749052000116
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 0,
+            "repeat": 1,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-ch-0-1-scanpy-baseline-warm.json",
+            "seconds": 13.97085378599877,
+            "warmup_seconds": 3.95227867399808,
+            "peak_rss_mib": 1409.41796875,
+            "starting_rss_mib": 484.7890625,
+            "incremental_rss_mib": 924.62890625,
+            "auroc": 0.7702947325295617,
+            "average_precision": 0.5088311123771332,
+            "predicted_doublets": 1602,
+            "threshold": 0.24529760498969377,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 15272,
+            "calls_present": true,
+            "selected_genes": 395,
+            "observed_input_sha256": "984e683fa560c427d64728ebcad60da4a88e6e197aa3b8745b6feac5af0e9528",
+            "simulated_input_sha256": "1862284c4fbbfbcaca6d897ad6604609c85ef722c95320477cdad9d477940d7b",
+            "phase_peak_rss_mib": {
+                "preprocessing": 877.98828125,
+                "embedding": 1409.41796875,
+                "neighbors_and_scoring": 1268.88671875,
+                "threshold_and_output": 1062.71484375
+            },
+            "rng_states": {
+                "rng_before_pca": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd",
+                "rng_after_pca": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd",
+                "rng_before_neighbors": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd",
+                "rng_after_neighbors": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.9204259370017098,
+            "embedding_seconds": 1.3579766520015255,
+            "neighbors_and_scoring_seconds": 12.30014231200039
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 0,
+            "repeat": 1,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-ch-0-1-scanpy-candidate-warm.json",
+            "seconds": 12.35864877000131,
+            "warmup_seconds": 4.103576145000261,
+            "peak_rss_mib": 1086.12109375,
+            "starting_rss_mib": 484.05859375,
+            "incremental_rss_mib": 602.0625,
+            "auroc": 0.7702947325295617,
+            "average_precision": 0.5088311123771332,
+            "predicted_doublets": 1602,
+            "threshold": 0.24529760498969377,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 15272,
+            "calls_present": true,
+            "selected_genes": 395,
+            "observed_input_sha256": "984e683fa560c427d64728ebcad60da4a88e6e197aa3b8745b6feac5af0e9528",
+            "simulated_input_sha256": "1862284c4fbbfbcaca6d897ad6604609c85ef722c95320477cdad9d477940d7b",
+            "phase_peak_rss_mib": {
+                "preprocessing": 843.3359375,
+                "embedding": 788.40234375,
+                "neighbors_and_scoring": 1086.12109375,
+                "threshold_and_output": 857.63671875
+            },
+            "rng_states": {
+                "rng_before_pca": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd",
+                "rng_after_pca": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd",
+                "rng_before_neighbors": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd",
+                "rng_after_neighbors": "0c8bbf210eb3b94726a9d8f033bb819c4e80058bb328dd0bc4ede99e029bb4bd"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.20969095500186086,
+            "embedding_seconds": 0.21959642300134874,
+            "neighbors_and_scoring_seconds": 11.833531683001638
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 1,
+            "repeat": 0,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-ch-1-0-scanpy-baseline-warm.json",
+            "seconds": 14.634013052000228,
+            "warmup_seconds": 4.338110755001253,
+            "peak_rss_mib": 1408.23046875,
+            "starting_rss_mib": 484.25,
+            "incremental_rss_mib": 923.98046875,
+            "auroc": 0.7712579092173362,
+            "average_precision": 0.5097970465234141,
+            "predicted_doublets": 1124,
+            "threshold": 0.29029581226683066,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 15272,
+            "calls_present": true,
+            "selected_genes": 395,
+            "observed_input_sha256": "984e683fa560c427d64728ebcad60da4a88e6e197aa3b8745b6feac5af0e9528",
+            "simulated_input_sha256": "08088da3022dd3d2caa40bb5a026fc9c69688b7ff0e1e35d1b1861a9308a617e",
+            "phase_peak_rss_mib": {
+                "preprocessing": 858.31640625,
+                "embedding": 1408.23046875,
+                "neighbors_and_scoring": 1267.5625,
+                "threshold_and_output": 1062.21484375
+            },
+            "rng_states": {
+                "rng_before_pca": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d",
+                "rng_after_pca": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d",
+                "rng_before_neighbors": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d",
+                "rng_after_neighbors": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 1.384335596998426,
+            "embedding_seconds": 1.8644495659973472,
+            "neighbors_and_scoring_seconds": 12.409971316003066
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 1,
+            "repeat": 0,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-ch-1-0-scanpy-candidate-warm.json",
+            "seconds": 12.166282476999186,
+            "warmup_seconds": 4.122776847998466,
+            "peak_rss_mib": 1086.2578125,
+            "starting_rss_mib": 484.92578125,
+            "incremental_rss_mib": 601.33203125,
+            "auroc": 0.7712579092173362,
+            "average_precision": 0.5097970465234141,
+            "predicted_doublets": 1124,
+            "threshold": 0.29029581226683066,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 15272,
+            "calls_present": true,
+            "selected_genes": 395,
+            "observed_input_sha256": "984e683fa560c427d64728ebcad60da4a88e6e197aa3b8745b6feac5af0e9528",
+            "simulated_input_sha256": "08088da3022dd3d2caa40bb5a026fc9c69688b7ff0e1e35d1b1861a9308a617e",
+            "phase_peak_rss_mib": {
+                "preprocessing": 843.8515625,
+                "embedding": 789.2734375,
+                "neighbors_and_scoring": 1086.2578125,
+                "threshold_and_output": 858.59765625
+            },
+            "rng_states": {
+                "rng_before_pca": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d",
+                "rng_after_pca": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d",
+                "rng_before_neighbors": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d",
+                "rng_after_neighbors": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.21706048600026406,
+            "embedding_seconds": 0.2263094740010274,
+            "neighbors_and_scoring_seconds": 11.634433272000024
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 1,
+            "repeat": 1,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-ch-1-1-scanpy-baseline-warm.json",
+            "seconds": 13.981466207002086,
+            "warmup_seconds": 4.145017009002913,
+            "peak_rss_mib": 1407.76953125,
+            "starting_rss_mib": 483.609375,
+            "incremental_rss_mib": 924.16015625,
+            "auroc": 0.7712579092173362,
+            "average_precision": 0.5097970465234141,
+            "predicted_doublets": 1124,
+            "threshold": 0.29029581226683066,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 15272,
+            "calls_present": true,
+            "selected_genes": 395,
+            "observed_input_sha256": "984e683fa560c427d64728ebcad60da4a88e6e197aa3b8745b6feac5af0e9528",
+            "simulated_input_sha256": "08088da3022dd3d2caa40bb5a026fc9c69688b7ff0e1e35d1b1861a9308a617e",
+            "phase_peak_rss_mib": {
+                "preprocessing": 876.07421875,
+                "embedding": 1407.76953125,
+                "neighbors_and_scoring": 1267.12890625,
+                "threshold_and_output": 1061.828125
+            },
+            "rng_states": {
+                "rng_before_pca": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d",
+                "rng_after_pca": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d",
+                "rng_before_neighbors": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d",
+                "rng_after_neighbors": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.9172172990001854,
+            "embedding_seconds": 1.3410946849980974,
+            "neighbors_and_scoring_seconds": 12.316347059997497
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 1,
+            "repeat": 1,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-ch-1-1-scanpy-candidate-warm.json",
+            "seconds": 12.628642362000392,
+            "warmup_seconds": 4.199021148000611,
+            "peak_rss_mib": 1076.984375,
+            "starting_rss_mib": 483.55078125,
+            "incremental_rss_mib": 593.43359375,
+            "auroc": 0.7712579092173362,
+            "average_precision": 0.5097970465234141,
+            "predicted_doublets": 1124,
+            "threshold": 0.29029581226683066,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 15272,
+            "calls_present": true,
+            "selected_genes": 395,
+            "observed_input_sha256": "984e683fa560c427d64728ebcad60da4a88e6e197aa3b8745b6feac5af0e9528",
+            "simulated_input_sha256": "08088da3022dd3d2caa40bb5a026fc9c69688b7ff0e1e35d1b1861a9308a617e",
+            "phase_peak_rss_mib": {
+                "preprocessing": 876.3125,
+                "embedding": 788.14453125,
+                "neighbors_and_scoring": 1076.984375,
+                "threshold_and_output": 852.11328125
+            },
+            "rng_states": {
+                "rng_before_pca": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d",
+                "rng_after_pca": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d",
+                "rng_before_neighbors": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d",
+                "rng_after_neighbors": "b07318cb3fed0177e7f9c48377d3a453f625642f78aee8f5ee428d7fdd5ada1d"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.20870517500225105,
+            "embedding_seconds": 0.21834690399919054,
+            "neighbors_and_scoring_seconds": 12.097113663003256
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 2,
+            "repeat": 0,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-ch-2-0-scanpy-baseline-warm.json",
+            "seconds": 13.462482467999507,
+            "warmup_seconds": 4.0620460319987615,
+            "peak_rss_mib": 1408.3828125,
+            "starting_rss_mib": 484.19140625,
+            "incremental_rss_mib": 924.19140625,
+            "auroc": 0.7717860625500634,
+            "average_precision": 0.5101966104646525,
+            "predicted_doublets": 1390,
+            "threshold": 0.2619290583507716,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 15272,
+            "calls_present": true,
+            "selected_genes": 395,
+            "observed_input_sha256": "984e683fa560c427d64728ebcad60da4a88e6e197aa3b8745b6feac5af0e9528",
+            "simulated_input_sha256": "0fea9eebc376bbc10b5b1f09fb8ded26d110b72e6bb7a2b5c78e32710cecc53d",
+            "phase_peak_rss_mib": {
+                "preprocessing": 842.453125,
+                "embedding": 1408.3828125,
+                "neighbors_and_scoring": 1266.66015625,
+                "threshold_and_output": 1062.484375
+            },
+            "rng_states": {
+                "rng_before_pca": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835",
+                "rng_after_pca": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835",
+                "rng_before_neighbors": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835",
+                "rng_after_neighbors": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.9795814780009096,
+            "embedding_seconds": 1.4318205999989004,
+            "neighbors_and_scoring_seconds": 11.717002520999813
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 2,
+            "repeat": 0,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-ch-2-0-scanpy-candidate-warm.json",
+            "seconds": 12.914117148000514,
+            "warmup_seconds": 4.076475870002469,
+            "peak_rss_mib": 1078.828125,
+            "starting_rss_mib": 484.41796875,
+            "incremental_rss_mib": 594.41015625,
+            "auroc": 0.7717860625500634,
+            "average_precision": 0.5101966104646525,
+            "predicted_doublets": 1390,
+            "threshold": 0.2619290583507716,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 15272,
+            "calls_present": true,
+            "selected_genes": 395,
+            "observed_input_sha256": "984e683fa560c427d64728ebcad60da4a88e6e197aa3b8745b6feac5af0e9528",
+            "simulated_input_sha256": "0fea9eebc376bbc10b5b1f09fb8ded26d110b72e6bb7a2b5c78e32710cecc53d",
+            "phase_peak_rss_mib": {
+                "preprocessing": 873.79296875,
+                "embedding": 788.97265625,
+                "neighbors_and_scoring": 1078.828125,
+                "threshold_and_output": 854.26953125
+            },
+            "rng_states": {
+                "rng_before_pca": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835",
+                "rng_after_pca": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835",
+                "rng_before_neighbors": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835",
+                "rng_after_neighbors": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.2313715599993884,
+            "embedding_seconds": 0.2425716609977826,
+            "neighbors_and_scoring_seconds": 12.335853000997304
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 2,
+            "repeat": 1,
+            "variant": "scanpy-baseline",
+            "source": "/tmp/scanpy-scrublet-baseline",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-ch-2-1-scanpy-baseline-warm.json",
+            "seconds": 14.216646426000807,
+            "warmup_seconds": 4.34361324099882,
+            "peak_rss_mib": 1408.65625,
+            "starting_rss_mib": 484.4765625,
+            "incremental_rss_mib": 924.1796875,
+            "auroc": 0.7717860625500634,
+            "average_precision": 0.5101966104646525,
+            "predicted_doublets": 1390,
+            "threshold": 0.2619290583507716,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 15272,
+            "calls_present": true,
+            "selected_genes": 395,
+            "observed_input_sha256": "984e683fa560c427d64728ebcad60da4a88e6e197aa3b8745b6feac5af0e9528",
+            "simulated_input_sha256": "0fea9eebc376bbc10b5b1f09fb8ded26d110b72e6bb7a2b5c78e32710cecc53d",
+            "phase_peak_rss_mib": {
+                "preprocessing": 870.078125,
+                "embedding": 1408.65625,
+                "neighbors_and_scoring": 1266.9375,
+                "threshold_and_output": 1062.63671875
+            },
+            "rng_states": {
+                "rng_before_pca": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835",
+                "rng_after_pca": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835",
+                "rng_before_neighbors": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835",
+                "rng_after_neighbors": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 1.0461061310015793,
+            "embedding_seconds": 1.552926500000467,
+            "neighbors_and_scoring_seconds": 12.309977486998832
+        },
+        {
+            "dataset": "pbmc-ch",
+            "seed": 2,
+            "repeat": 1,
+            "variant": "scanpy-candidate",
+            "source": "/tmp/scanpy-scrublet-upstream",
+            "data_dir": "/tmp/scanpy-bio-cache",
+            "warm": true,
+            "approx": null,
+            "output": "run-pbmc-ch-2-1-scanpy-candidate-warm.json",
+            "seconds": 12.75600042500082,
+            "warmup_seconds": 4.1197808329998225,
+            "peak_rss_mib": 1078.5234375,
+            "starting_rss_mib": 484.1875,
+            "incremental_rss_mib": 594.3359375,
+            "auroc": 0.7717860625500634,
+            "average_precision": 0.5101966104646525,
+            "predicted_doublets": 1390,
+            "threshold": 0.2619290583507716,
+            "backend": "pynndescent.pynndescent_.PyNNDescentTransformer",
+            "valid_cells": 15272,
+            "calls_present": true,
+            "selected_genes": 395,
+            "observed_input_sha256": "984e683fa560c427d64728ebcad60da4a88e6e197aa3b8745b6feac5af0e9528",
+            "simulated_input_sha256": "0fea9eebc376bbc10b5b1f09fb8ded26d110b72e6bb7a2b5c78e32710cecc53d",
+            "phase_peak_rss_mib": {
+                "preprocessing": 877.03515625,
+                "embedding": 788.671875,
+                "neighbors_and_scoring": 1078.5234375
+            },
+            "rng_states": {
+                "rng_before_pca": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835",
+                "rng_after_pca": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835",
+                "rng_before_neighbors": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835",
+                "rng_after_neighbors": "98d1c827f32e9dbcdb7080c6f61c0696dfea51be2e1fba51033f54cb90338835"
+            },
+            "thread_pools": [
+                {
+                    "internal_api": "openmp",
+                    "prefix": "libgomp",
+                    "num_threads": 1,
+                    "version": null
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.34.237.2"
+                },
+                {
+                    "internal_api": "openblas",
+                    "prefix": "libscipy_openblas",
+                    "num_threads": 1,
+                    "version": "0.3.31.dev"
+                }
+            ],
+            "warnings": [
+                "The 'future.infer_string' option is deprecated and will be removed in pandas 4.0. Inferring str dtype for string data has been the default since pandas 3.0, and it will no longer be possible to disable it."
+            ],
+            "pca_seconds": 0.2276547940018645,
+            "embedding_seconds": 0.2375098260017694,
+            "neighbors_and_scoring_seconds": 12.191619954999624
+        }
+    ],
+    "protocol": {
+        "baseline_commit": "b9628ffdfc3b0cfb0eb80933dc00b4fcfce73ff6",
+        "candidate_base_commit": "b9628ffdfc3b0cfb0eb80933dc00b4fcfce73ff6",
+        "source_audit": {
+            "python_files_checked": 126,
+            "changed_files": [
+                "preprocessing/_scrublet/__init__.py",
+                "preprocessing/_scrublet/pipeline.py"
+            ],
+            "hashes": {
+                "baseline": {
+                    "preprocessing/_scrublet/__init__.py": "783ba0b9ad6d371a81d8513414d6de07c32fc7c148eb1464d1781852f6173096",
+                    "preprocessing/_scrublet/pipeline.py": "56c5a630faabee1fdc85adc71125fb7402aa55b8216db7ace3511ca23c99cfaf"
+                },
+                "candidate": {
+                    "preprocessing/_scrublet/__init__.py": "a32b912d43852a0ed02289386159d47286988c13ada3eb470bd43559d09506ac",
+                    "preprocessing/_scrublet/pipeline.py": "b46dea98665a34de9ea757ac0df862ee81ab9f4d409590b2e05b682a80e916c7"
+                }
+            }
+        },
+        "runner_sha256": "d97bb5bcf39c0c3b47a71ec4d7dd8a145cff032377f80f5884e1752680dd9db5",
+        "seeds": [0, 1, 2],
+        "repeats": 2,
+        "warm": true,
+        "approximate": null,
+        "threads": "BLAS/OMP/Numba=1; Scanpy settings.n_jobs=1 in both variants",
+        "timing": "fresh process, imports/data loading excluded; dtype-matched warmups for both neighbor engines",
+        "memory": "5 ms sampled process VmRSS during measured call; common imports and live counts included",
+        "order": "alternate AB/BA by dataset, seed index and repeat; no concurrent benchmark workers",
+        "cpu": "AMD Ryzen 7 8845H w/ Radeon 780M Graphics",
+        "datasets": {
+            "J293t-dm": {
+                "dataset": "J293t-dm",
+                "record_doi": "10.5281/zenodo.4062232",
+                "source": {
+                    "member": "real_datasets/J293t-dm.rds",
+                    "range": [562783894, 566691071],
+                    "compressed_size": 3907122,
+                    "size": 3933685,
+                    "crc32": 3417740862,
+                    "sha256": "0e9b0d1473ee04f6d145747d20c52b83d0945c6c2a752e4424cb594cbec4aa9d",
+                    "cells": 500,
+                    "genes": 16374,
+                    "assay": "demuxlet genotype annotation",
+                    "tissue": "Jurkat and HEK293T cell-line mixture"
+                },
+                "shape": [500, 16374],
+                "nnz": 1718148,
+                "doublets": 42,
+                "label_alignment": "original RDS column order; named labels checked when present",
+                "counts_sha256": "054e42c1d5f80398b21d3e8b79d1dd8381f1dc7c81a3931d53a3c88afbefe604",
+                "labels_sha256": "d6d72b5e13d62da6783721eac583a1cb48e24a458c080ba86df375c55acb7188"
+            },
+            "pbmc-1A-dm": {
+                "dataset": "pbmc-1A-dm",
+                "record_doi": "10.5281/zenodo.4062232",
+                "source": {
+                    "member": "real_datasets/pbmc-1A-dm.rds",
+                    "range": [672150211, 675207278],
+                    "compressed_size": 3057010,
+                    "size": 3072519,
+                    "crc32": 1431959803,
+                    "sha256": "daa2f20fac68519bd35a8ca09095b106c92716b4e54deafde4f9f00b21b1e7f1",
+                    "cells": 3298,
+                    "genes": 15170,
+                    "assay": "demuxlet genotype annotation",
+                    "tissue": "human PBMC"
+                },
+                "shape": [3298, 15170],
+                "nnz": 1397254,
+                "doublets": 120,
+                "label_alignment": "original RDS column order; named labels checked when present",
+                "counts_sha256": "1a0fa96784bb59311f0d91d200a4f294efd389e28945f25e7a19531619d180a8",
+                "labels_sha256": "7d5dafded99b9e2a775199dad3d078923cba7255f5258a13fff8935028cbb75f"
+            },
+            "pbmc-ch": {
+                "dataset": "pbmc-ch",
+                "record_doi": "10.5281/zenodo.4062232",
+                "source": {
+                    "member": "real_datasets/pbmc-ch.rds",
+                    "range": [719015504, 730707664],
+                    "compressed_size": 11692106,
+                    "size": 11730242,
+                    "crc32": 449389845,
+                    "sha256": "2613fa48d1ab18ff3eb63b7d5523d2cc2ebb12c099ef2e9c1a65b16d329f8205",
+                    "cells": 15272,
+                    "genes": 21639,
+                    "assay": "Cell Hashing experimental annotation",
+                    "tissue": "human PBMC"
+                },
+                "shape": [15272, 21639],
+                "nnz": 5741538,
+                "doublets": 2545,
+                "label_alignment": "original RDS column order; named labels checked when present",
+                "counts_sha256": "d81dbda12c96a747f8cfdbb609147bd154682a3b866257aaa989185487c99261",
+                "labels_sha256": "1391d89b62b1a92e9911457a4e052bdaa875412b2d859afb1e1c2017099bb2db"
+            }
+        }
+    },
+    "scope": "Only the centered/variance-scaled PCA path differs; standalone Scrublet, C kernels and Annoy are not used.",
+    "validation": {
+        "pytest_scrublet": "34 passed",
+        "asv_setup_and_pca": "passed"
+    },
+    "result_arrays_directory": "benchmarks/data/scrublet_controlled",
+    "experimental_label_classification": [
+        {
+            "dataset": "J293t-dm",
+            "scanpy-baseline": {
+                "mean": {
+                    "auroc": 0.5374211547792334,
+                    "ap": 0.22302883069487417,
+                    "accuracy": 0.9206666666666667,
+                    "recall": 0.1111111111111111
+                },
+                "per_seed": [
+                    {
+                        "seed": 0,
+                        "auroc": 0.5557288417550426,
+                        "ap": 0.23207636463511752,
+                        "accuracy": 0.922,
+                        "recall": 0.09523809523809523,
+                        "precision": 0.8,
+                        "tp": 4,
+                        "fp": 1,
+                        "fn": 38,
+                        "tn": 457
+                    },
+                    {
+                        "seed": 1,
+                        "auroc": 0.5391453524641298,
+                        "ap": 0.2336369442442551,
+                        "accuracy": 0.916,
+                        "recall": 0.11904761904761904,
+                        "precision": 0.5,
+                        "tp": 5,
+                        "fp": 5,
+                        "fn": 37,
+                        "tn": 453
+                    },
+                    {
+                        "seed": 2,
+                        "auroc": 0.5173892701185278,
+                        "ap": 0.20337318320524986,
+                        "accuracy": 0.924,
+                        "recall": 0.11904761904761904,
+                        "precision": 0.8333333333333334,
+                        "tp": 5,
+                        "fp": 1,
+                        "fn": 37,
+                        "tn": 457
+                    }
+                ]
+            },
+            "scanpy-candidate": {
+                "mean": {
+                    "auroc": 0.5374644763291051,
+                    "ap": 0.22302954638163175,
+                    "accuracy": 0.9206666666666667,
+                    "recall": 0.1111111111111111
+                },
+                "per_seed": [
+                    {
+                        "seed": 0,
+                        "auroc": 0.5558588064046579,
+                        "ap": 0.23207851169539032,
+                        "accuracy": 0.922,
+                        "recall": 0.09523809523809523,
+                        "precision": 0.8,
+                        "tp": 4,
+                        "fp": 1,
+                        "fn": 38,
+                        "tn": 457
+                    },
+                    {
+                        "seed": 1,
+                        "auroc": 0.5391453524641298,
+                        "ap": 0.2336369442442551,
+                        "accuracy": 0.916,
+                        "recall": 0.11904761904761904,
+                        "precision": 0.5,
+                        "tp": 5,
+                        "fp": 5,
+                        "fn": 37,
+                        "tn": 453
+                    },
+                    {
+                        "seed": 2,
+                        "auroc": 0.5173892701185278,
+                        "ap": 0.20337318320524986,
+                        "accuracy": 0.924,
+                        "recall": 0.11904761904761904,
+                        "precision": 0.8333333333333334,
+                        "tp": 5,
+                        "fp": 1,
+                        "fn": 37,
+                        "tn": 457
+                    }
+                ]
+            }
+        },
+        {
+            "dataset": "pbmc-1A-dm",
+            "scanpy-baseline": {
+                "mean": {
+                    "auroc": 0.7011096252010349,
+                    "ap": 0.19353976527811723,
+                    "accuracy": 0.9644228825550839,
+                    "recall": 0.025
+                },
+                "per_seed": [
+                    {
+                        "seed": 0,
+                        "auroc": 0.6986967694566814,
+                        "ap": 0.18797223064984453,
+                        "accuracy": 0.9642207398423287,
+                        "recall": 0.025,
+                        "precision": 0.75,
+                        "tp": 3,
+                        "fp": 1,
+                        "fn": 117,
+                        "tn": 3177
+                    },
+                    {
+                        "seed": 1,
+                        "auroc": 0.6987321690790854,
+                        "ap": 0.19752576088448662,
+                        "accuracy": 0.9645239539114615,
+                        "recall": 0.025,
+                        "precision": 1.0,
+                        "tp": 3,
+                        "fp": 0,
+                        "fn": 117,
+                        "tn": 3178
+                    },
+                    {
+                        "seed": 2,
+                        "auroc": 0.705899937067338,
+                        "ap": 0.19512130430002053,
+                        "accuracy": 0.9645239539114615,
+                        "recall": 0.025,
+                        "precision": 1.0,
+                        "tp": 3,
+                        "fp": 0,
+                        "fn": 117,
+                        "tn": 3178
+                    }
+                ]
+            },
+            "scanpy-candidate": {
+                "mean": {
+                    "auroc": 0.7011096252010349,
+                    "ap": 0.19353976527811723,
+                    "accuracy": 0.9644228825550839,
+                    "recall": 0.025
+                },
+                "per_seed": [
+                    {
+                        "seed": 0,
+                        "auroc": 0.6986967694566814,
+                        "ap": 0.18797223064984453,
+                        "accuracy": 0.9642207398423287,
+                        "recall": 0.025,
+                        "precision": 0.75,
+                        "tp": 3,
+                        "fp": 1,
+                        "fn": 117,
+                        "tn": 3177
+                    },
+                    {
+                        "seed": 1,
+                        "auroc": 0.6987321690790854,
+                        "ap": 0.19752576088448662,
+                        "accuracy": 0.9645239539114615,
+                        "recall": 0.025,
+                        "precision": 1.0,
+                        "tp": 3,
+                        "fp": 0,
+                        "fn": 117,
+                        "tn": 3178
+                    },
+                    {
+                        "seed": 2,
+                        "auroc": 0.705899937067338,
+                        "ap": 0.19512130430002053,
+                        "accuracy": 0.9645239539114615,
+                        "recall": 0.025,
+                        "precision": 1.0,
+                        "tp": 3,
+                        "fp": 0,
+                        "fn": 117,
+                        "tn": 3178
+                    }
+                ]
+            }
+        },
+        {
+            "dataset": "pbmc-ch",
+            "scanpy-baseline": {
+                "mean": {
+                    "auroc": 0.7711129014323205,
+                    "ap": 0.5096082564550666,
+                    "accuracy": 0.8618604854199406,
+                    "recall": 0.35507531106745255
+                },
+                "per_seed": [
+                    {
+                        "seed": 0,
+                        "auroc": 0.7702947325295617,
+                        "ap": 0.5088311123771332,
+                        "accuracy": 0.8595468831849136,
+                        "recall": 0.3933202357563851,
+                        "precision": 0.6248439450686641,
+                        "tp": 1001,
+                        "fp": 601,
+                        "fn": 1544,
+                        "tn": 12126
+                    },
+                    {
+                        "seed": 1,
+                        "auroc": 0.7712579092173362,
+                        "ap": 0.5097970465234141,
+                        "accuracy": 0.8625589313776847,
+                        "recall": 0.30844793713163066,
+                        "precision": 0.6983985765124555,
+                        "tp": 785,
+                        "fp": 339,
+                        "fn": 1760,
+                        "tn": 12388
+                    },
+                    {
+                        "seed": 2,
+                        "auroc": 0.7717860625500634,
+                        "ap": 0.5101966104646525,
+                        "accuracy": 0.8634756416972237,
+                        "recall": 0.36345776031434185,
+                        "precision": 0.6654676258992805,
+                        "tp": 925,
+                        "fp": 465,
+                        "fn": 1620,
+                        "tn": 12262
+                    }
+                ]
+            },
+            "scanpy-candidate": {
+                "mean": {
+                    "auroc": 0.7711129014323205,
+                    "ap": 0.5096082564550666,
+                    "accuracy": 0.8618604854199406,
+                    "recall": 0.35507531106745255
+                },
+                "per_seed": [
+                    {
+                        "seed": 0,
+                        "auroc": 0.7702947325295617,
+                        "ap": 0.5088311123771332,
+                        "accuracy": 0.8595468831849136,
+                        "recall": 0.3933202357563851,
+                        "precision": 0.6248439450686641,
+                        "tp": 1001,
+                        "fp": 601,
+                        "fn": 1544,
+                        "tn": 12126
+                    },
+                    {
+                        "seed": 1,
+                        "auroc": 0.7712579092173362,
+                        "ap": 0.5097970465234141,
+                        "accuracy": 0.8625589313776847,
+                        "recall": 0.30844793713163066,
+                        "precision": 0.6983985765124555,
+                        "tp": 785,
+                        "fp": 339,
+                        "fn": 1760,
+                        "tn": 12388
+                    },
+                    {
+                        "seed": 2,
+                        "auroc": 0.7717860625500634,
+                        "ap": 0.5101966104646525,
+                        "accuracy": 0.8634756416972237,
+                        "recall": 0.36345776031434185,
+                        "precision": 0.6654676258992805,
+                        "tp": 925,
+                        "fp": 465,
+                        "fn": 1620,
+                        "tn": 12262
+                    }
+                ]
+            }
+        }
+    ],
+    "validation_artifact_migration": {
+        "repository": "sleepinlava/scanpy",
+        "branch": "perf/scrublet-sparse-pca",
+        "runner_path": "benchmarks/scrublet_validation/compare.py",
+        "runner_sha256": "78f12a6da4004ec6ba0f3911297e51c98118efd7226d2bf5d424cd4bdcfc4a88",
+        "original_measurements_preserved": true,
+        "runtime_source_hashes_unchanged": true,
+        "J293t_seed0_arrays_identical": {
+            "scanpy-baseline": true,
+            "scanpy-candidate": true
+        },
+        "prepared_counts_and_labels_identical": true,
+        "ruff_and_complexity_checks": "passed",
+        "note": "The runner was relocated and split into helpers; historical timings and original runner hash are retained."
+    }
+}

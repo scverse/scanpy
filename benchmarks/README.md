@@ -2,6 +2,9 @@
 
 This directory contains code for benchmarking Scanpy using [asv][].
 
+The [Scrublet sparse-PCA validation](scrublet_validation/README.md) contains the
+design, controlled performance results and reproduction scripts for that change.
+
 The functionality is checked using the [`benchmark.yml`][] workflow.
 Benchmarks are run using the [benchmark bot][].
 
