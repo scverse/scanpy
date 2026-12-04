@@ -38,7 +38,11 @@ from .._utils import (
     sanitize_anndata,
     view_to_actual,
 )
-from .._utils.random import _accepts_legacy_random_state, _if_legacy_apply_global
+from .._utils.random import (
+    _accepts_legacy_random_state,
+    _if_legacy_apply_global,
+    _LegacyRng,
+)
 from ..get._out import (
     _dest,
     _legacy_out,
@@ -1085,10 +1089,22 @@ def _downsample_array(
 
     * total counts in cell must be less than target
     """
+    # legacy RNGs keep sampling the retained counts for reproducibility
+    complement = not replace and not isinstance(rng, _LegacyRng)
     rng = _if_legacy_apply_global(rng)
     # float32 running sums lose integer precision above 2**24
     cumcounts = col.cumsum(dtype=np.float64 if col.dtype.kind == "f" else None)
     total = np.int_(cumcounts[-1])
+    if complement and target > total // 2:
+        # the complement of a uniform sample without replacement is uniform too,
+        # and drawing the smaller set is much cheaper
+        sample = rng.choice(total, total - target, replace=False)
+        sample.sort()
+        discarded = _downsample_array_inner(col, cumcounts, sample, inplace=False)
+        if inplace:
+            col -= discarded
+            return col
+        return col - discarded
     sample = rng.choice(total, target, replace=replace)
     sample.sort()
     return _downsample_array_inner(col, cumcounts, sample, inplace=inplace)

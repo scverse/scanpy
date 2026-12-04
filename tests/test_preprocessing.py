@@ -16,6 +16,8 @@ from scipy import sparse
 
 import scanpy as sc
 from scanpy._compat import CSBase
+from scanpy._utils.random import _LegacyRng
+from scanpy.preprocessing._simple import _downsample_array
 from testing.scanpy._helpers import (
     check_rep_mutation,
     check_rep_results,
@@ -619,8 +621,9 @@ def test_downsample_counts_per_cell(
     with pytest.raises(ValueError, match=r"Must specify exactly one"):
         sc.pp.downsample_counts(adata, replace=replace)
     initial_totals = np.ravel(adata.X.sum(axis=1))
+    # with ~1500 counts per cell, the target keeps >50%, so this samples the discarded counts
     res = sc.pp.downsample_counts(
-        adata, counts_per_cell=target, replace=replace, out=True
+        adata, counts_per_cell=target, replace=replace, rng=rng, out=True
     )
     new_totals = np.ravel(res.sum(axis=1))
     if isinstance(res, CSBase):
@@ -680,26 +683,25 @@ def test_downsample_total_counts_large_float32(dtype: type[np.floating]) -> None
 
 
 @pytest.mark.parametrize("replace", [True, False], ids=["replace", "no_replace"])
+# keeping more than half samples the discarded counts instead
+@pytest.mark.parametrize("keep", [0.1, 0.9])
 def test_downsample_total_counts(
-    *, count_matrix_format: _MatrixFormat, replace: bool, dtype: DTypeLike
+    *, count_matrix_format: _MatrixFormat, replace: bool, keep: float, dtype: DTypeLike
 ) -> None:
     rng = np.random.default_rng()
     x = rng.integers(0, 100, (1000, 100)) * rng.binomial(1, 0.3, (1000, 100))
     x = x.astype(dtype)
     adata_orig = AnnData(X=count_matrix_format(x))
     total = x.sum()
-    target = np.floor_divide(total, 10)
-    initial_totals = np.ravel(adata_orig.X.sum(axis=1))
+    target = int(total * keep)
     res = sc.pp.downsample_counts(
-        adata_orig, total_counts=target, replace=replace, out=True
+        adata_orig, total_counts=target, replace=replace, rng=rng, out=True
     )
-    new_totals = np.ravel(res.sum(axis=1))
     if isinstance(res, CSBase):
         assert all(res.toarray()[x == 0] == 0)
     else:
         assert all(res[x == 0] == 0)
     assert res.sum() == target
-    assert all(initial_totals >= new_totals)
     if not replace:
         assert np.all(x >= res)
         res = sc.pp.downsample_counts(
@@ -707,6 +709,19 @@ def test_downsample_total_counts(
         )
         assert (x == res).all()
     assert x.dtype == res.dtype
+
+
+@pytest.mark.parametrize("kind", ["legacy", "default"])
+def test_downsample_total_counts_complement_not_used(kind: str) -> None:
+    """Legacy and default random states keep sampling the retained counts."""
+    counts = np.array([[0, 2, 7], [1, 0, 2]], dtype=np.int64)
+    kwargs = {"random_state": 42} if kind == "legacy" else {}
+    expected = _downsample_array(
+        counts.ravel(), 11, rng=_LegacyRng(42 if kind == "legacy" else 0), replace=False
+    ).reshape(counts.shape)
+    adata = AnnData(sparse.csr_matrix(counts))  # noqa: TID251
+    sc.pp.downsample_counts(adata, total_counts=11, **kwargs)
+    np.testing.assert_array_equal(adata.X.toarray(), expected)
 
 
 def test_downsample_total_counts_fortran_order() -> None:
