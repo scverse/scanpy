@@ -273,6 +273,7 @@ nitpick_ignore = [
     ("py:class", "scanpy._utils.Empty"),
     ("py:class", "numpy.random.mtrand.RandomState"),
     ("py:class", "scanpy.neighbors._types.KnnTransformerLike"),
+    ("py:class", "scanpy.tools._types.DensmapMethodKwds"),
     ("py:class", "scanpy._settings.presets.Default"),
     ("py:class", "scanpy_v1_plotting._compat.Default"),
 ]

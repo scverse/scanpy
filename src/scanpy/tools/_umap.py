@@ -9,7 +9,7 @@ from sklearn.utils import check_array
 from .. import logging as logg
 from .._compat import pkg_version
 from .._docs import DEPR_KEY_ADDED, DEPR_NEIGHBORS_KEY, doc_out_key, doc_rng
-from .._keys import _embedding_keys
+from .._keys import _embedding_keys, _EmbeddingKeys
 from .._settings import Default, Preset, settings
 from .._utils import _doc_params, get_literal_vals
 from .._utils.random import (
@@ -32,8 +32,10 @@ if TYPE_CHECKING:
     from anndata import AnnData
 
     from .._compat import CSBase
+    from .._utils import NeighborsView
     from .._utils.random import RNGLike, SeedLike
     from ..get._types import GraphAcc, RepAcc
+    from ._types import DensmapMethodKwds
 
 
 type _InitPos = Literal[
@@ -80,7 +82,8 @@ def umap(  # noqa: PLR0913
     rng: SeedLike | RNGLike | None = None,
     a: float | None = None,
     b: float | None = None,
-    method: Literal["umap"] = "umap",
+    method: Literal["umap", "densmap"] = "umap",
+    method_kwds: DensmapMethodKwds | None = None,
     compatibility_layout: bool | Default = Default(
         preset=("umap", "compatibility_layout")
     ),
@@ -168,6 +171,28 @@ def umap(  # noqa: PLR0913
 
         ``'umap'``
             Umap’s simplical set embedding.
+        ``'densmap'``
+            Umap’s simplical set embedding with `densmap=True` :cite:p:`Narayan2021`.
+            By default, the result is stored as `densmap` instead of `umap` (see `out`).
+    method_kwds
+        Additional method parameters.
+
+        If `method='densmap'`, the following parameters are available:
+
+        ``dens_lambda`` : :class:`float` (default: `2.0`)
+            Controls the regularization weight of the density correlation term
+            in densMAP. Higher values prioritize density preservation over the
+            UMAP objective, and vice versa for values closer to zero. Setting this
+            parameter to zero is equivalent to running the original UMAP algorithm.
+        ``dens_frac`` : :class:`float` (default: `0.3`)
+            Controls the fraction of epochs (between 0 and 1) where the
+            density-augmented objective is used in densMAP. The first
+            (1 - dens_frac) fraction of epochs optimize the original UMAP objective
+            before introducing the density correlation term.
+        ``dens_var_shift`` : :class:`float` (default: `0.1`)
+            A small constant added to the variance of local radii in the
+            embedding when calculating the density correlation objective to
+            prevent numerical instability from dividing by a small number.
     compatibility_layout
         Use the layout pipeline of umap-learn 0.5 (`True`)
         or the faster one introduced in umap-learn 0.6 (`False`, requires umap-learn ≥0.6).
@@ -195,6 +220,13 @@ def umap(  # noqa: PLR0913
     `adata.uns['umap']` : :class:`dict`
         UMAP parameters.
 
+    If `method='densmap'`, these are instead:
+
+    `adata.obsm['X_densmap']` : :class:`numpy.ndarray` (dtype `float`)
+        densMAP coordinates of data.
+    `adata.uns['densmap']` : :class:`dict`
+        densMAP parameters.
+
     """
     non_deterministic = rng is None
     rng = np.random.default_rng(rng)
@@ -207,7 +239,11 @@ def umap(  # noqa: PLR0913
     conns = neighbors["connectivities"]
     neigh_params = neighbors["params"] if "params" in neighbors else {}  # noqa: SIM401 (no `.get`)
 
-    start = logg.info("computing UMAP")
+    if method not in {"umap", "densmap"}:
+        msg = f"Unknown method {method!r}, expected 'umap' or 'densmap'."
+        raise ValueError(msg)
+    method_name = "densMAP" if method == "densmap" else "UMAP"
+    start = logg.info(f"computing {method_name}")
 
     if neigh_params and neigh_params["method"] != "umap":
         logg.warning(
@@ -229,38 +265,42 @@ def umap(  # noqa: PLR0913
         adata, init_pos, rng=rng, conns=conns, compatibility_layout=compatibility_layout
     )
     x = _umap_data(adata, conns, rep, neigh_params, n_components=n_components)
-    if method == "umap":
-        default_epochs = 500 if conns.shape[0] <= 10000 else 200
-        n_epochs = default_epochs if maxiter is None else maxiter
-        x_umap, _ = simplicial_set_embedding(
-            data=x,
-            # umap-learn ≥0.6’s layout functions are compiled for float32 only
-            graph=conns.astype(np.float32).tocoo(),
-            n_components=n_components,
-            initial_alpha=alpha,
-            a=a,
-            b=b,
-            gamma=gamma,
-            negative_sample_rate=negative_sample_rate,
-            n_epochs=n_epochs,
-            init=init_coords,
-            random_state=_legacy_random_state(rng, always_state=True),
-            parallel=non_deterministic,  # if True, random_state is ignored
-            metric=neigh_params.get("metric", "euclidean"),
-            metric_kwds=neigh_params.get("metric_kwds", {}),
-            densmap=False,
-            densmap_kwds={},
-            output_dens=False,
-            verbose=settings.verbosity > 3,
-            **_umap_layout_kw(compatibility_layout=compatibility_layout),
+    densmap_kwds = {}
+    if method == "densmap":
+        densmap_kwds = _densmap_kwds(neighbors, neigh_params, method_kwds)
+        params.update(
+            dens_lambda=densmap_kwds["lambda"],
+            dens_frac=densmap_kwds["frac"],
+            dens_var_shift=densmap_kwds["var_shift"],
         )
-    else:
-        msg = f"Unknown method {method}"
-        raise ValueError(msg)
+    default_epochs = 500 if conns.shape[0] <= 10000 else 200
+    n_epochs = default_epochs if maxiter is None else maxiter
+    x_umap, _ = simplicial_set_embedding(
+        data=x,
+        # umap-learn ≥0.6’s layout functions are compiled for float32 only
+        graph=conns.astype(np.float32).tocoo(),
+        n_components=n_components,
+        initial_alpha=alpha,
+        a=a,
+        b=b,
+        gamma=gamma,
+        negative_sample_rate=negative_sample_rate,
+        n_epochs=n_epochs,
+        init=init_coords,
+        random_state=_legacy_random_state(rng, always_state=True),
+        parallel=non_deterministic,  # if True, random_state is ignored
+        metric=neigh_params.get("metric", "euclidean"),
+        metric_kwds=neigh_params.get("metric_kwds", {}),
+        densmap=method == "densmap",
+        densmap_kwds=densmap_kwds,
+        output_dens=False,
+        verbose=settings.verbosity > 3,
+        **_umap_layout_kw(compatibility_layout=compatibility_layout),
+    )
     if key is True:
         logg.info("    finished", time=start)
         return x_umap
-    keys = _embedding_keys("umap", key)
+    keys = _umap_keys(key, method=method)
     adata.uns[keys.uns] = dict(params=params)
     adata.obsm[keys.obsm] = x_umap  # annotate samples with UMAP coordinates
     logg.info(
@@ -268,11 +308,51 @@ def umap(  # noqa: PLR0913
         time=start,
         deep=(
             "added\n"
-            f"    {keys.obsm!r}, UMAP coordinates (adata.obsm)\n"
-            f"    {keys.uns!r}, UMAP parameters (adata.uns)"
+            f"    {keys.obsm!r}, {method_name} coordinates (adata.obsm)\n"
+            f"    {keys.uns!r}, {method_name} parameters (adata.uns)"
         ),
     )
     return None
+
+
+def _umap_keys(
+    key: str | Default | None, *, method: Literal["umap", "densmap"]
+) -> _EmbeddingKeys:
+    """Get the keys at which to store the embedding.
+
+    By default, a densMAP is stored next to, not over, a UMAP,
+    e.g. at `.obsm['X_densmap']` instead of `.obsm['X_umap']`.
+    """
+    keys = _embedding_keys("umap", key)
+    if method != "densmap" or not isinstance(key, Default):
+        return keys
+    return _EmbeddingKeys(
+        uns=keys.uns.replace("umap", "densmap"),
+        obsm=keys.obsm.replace("umap", "densmap"),
+    )
+
+
+def _densmap_kwds(
+    neighbors: NeighborsView,
+    neigh_params: Mapping[str, Any],
+    method_kwds: DensmapMethodKwds | None,
+) -> dict[str, Any]:
+    """Get the `densmap_kwds` for umap-learn’s `simplicial_set_embedding`."""
+    if "distances" not in neighbors:
+        msg = "`method='densmap'` needs the neighbors’ distances. Run `sc.pp.neighbors` first."
+        raise ValueError(msg)
+    method_kwds = {} if method_kwds is None else method_kwds
+    if unknown := set(method_kwds) - {"dens_lambda", "dens_frac", "dens_var_shift"}:
+        msg = f"Unknown `method_kwds` for `method='densmap'`: {sorted(unknown)}"
+        raise TypeError(msg)
+    return {
+        "graph_dists": neighbors["distances"],
+        "n_neighbors": neigh_params.get("n_neighbors", 15),
+        # Defaults from umap-learn’s `UMAP` class
+        "lambda": method_kwds.get("dens_lambda", 2.0),
+        "frac": method_kwds.get("dens_frac", 0.3),
+        "var_shift": method_kwds.get("dens_var_shift", 0.1),
+    }
 
 
 def _init_coords(
