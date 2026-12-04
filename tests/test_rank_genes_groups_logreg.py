@@ -20,12 +20,13 @@ def test_rank_genes_groups_with_renamed_categories(method):
     assert adata.uns["rank_genes_groups"]["names"].dtype.names == ("0", "1", "2")
     assert adata.uns["rank_genes_groups"]["names"][0].tolist() == ("1", "3", "0")
 
-    adata.rename_categories("blobs", ["Zero", "One", "Two"])
+    new_names = ("Zero", "One", "Two")
+    adata.obs["blobs"] = adata.obs["blobs"].cat.rename_categories(new_names)
     assert adata.uns["rank_genes_groups"]["names"][0].tolist() == ("1", "3", "0")
 
     sc.tl.rank_genes_groups(adata, "blobs", method=method)
     assert adata.uns["rank_genes_groups"]["names"][0].tolist() == ("1", "3", "0")
-    assert adata.uns["rank_genes_groups"]["names"].dtype.names == ("Zero", "One", "Two")
+    assert adata.uns["rank_genes_groups"]["names"].dtype.names == new_names
 
 
 @needs.anndata_acc
@@ -49,19 +50,9 @@ def test_rank_genes_groups_with_renamed_categories_use_rep():
 
 def test_rank_genes_groups_with_unsorted_groups():
     adata = sc.datasets.blobs(n_variables=10, n_centers=5, n_observations=200)
-    adata.strings_to_categoricals()
-    adata.rename_categories("blobs", ["Zero", "One", "Two", "Three", "Four"])
     bdata = adata.copy()
-    sc.tl.rank_genes_groups(
-        adata, "blobs", groups=["Zero", "One", "Three"], method="logreg"
-    )
-    sc.tl.rank_genes_groups(
-        bdata, "blobs", groups=["One", "Three", "Zero"], method="logreg"
-    )
-    array_ad = pd.DataFrame(
-        adata.uns["rank_genes_groups"]["scores"]["Three"]
-    ).to_numpy()
-    array_bd = pd.DataFrame(
-        bdata.uns["rank_genes_groups"]["scores"]["Three"]
-    ).to_numpy()
+    sc.tl.rank_genes_groups(adata, "blobs", groups=["0", "1", "3"], method="logreg")
+    sc.tl.rank_genes_groups(bdata, "blobs", groups=["1", "3", "0"], method="logreg")
+    array_ad = pd.DataFrame(adata.uns["rank_genes_groups"]["scores"]["3"]).to_numpy()
+    array_bd = pd.DataFrame(bdata.uns["rank_genes_groups"]["scores"]["3"]).to_numpy()
     np.testing.assert_equal(array_ad, array_bd)
