@@ -34,6 +34,34 @@ n_pcs
     Use this many PCs. If `n_pcs==0` use `.X` if `use is None`.\
 """
 
+doc_use_search = r"""use
+    Data to search:
+    a :class:`~anndata.acc.LayerAcc` (e.g. `A.X`, `A.layers[...]`) or
+    :class:`~anndata.acc.MultiAcc` (e.g. `A.obsm[...]`).
+    :class:`str`\ s are :meth:`~anndata.acc.AdAcc.resolve`\ d, e.g. `'obsm.pca'`."""
+
+doc_refine = """\
+refine
+    Derives connectivities from the kNN distances
+    (a :class:`~scipy.sparse.csr_array` without self-loops, each row sorted by distance).
+    A callable, or the name of a function in :mod:`scanpy.neighbors.refine`:
+    `'binary'`, `'umap'`, `'gauss'`, `'phenograph'`, or `'seurat'`.
+    Configure one with :func:`functools.partial`,
+    e.g. `partial(sc.neighbors.refine.umap, local_connectivity=2)`."""
+
+doc_returns = """\
+Returns the outputs if `out=True`, else `None`.
+By default sets the following fields (see `out` for others):
+
+`adata.obsp['connectivities']` : :class:`scipy.sparse.csr_array` (dtype `float32`)
+    Weighted adjacency matrix of the neighborhood graph.
+`adata.obsp['distances']` : :class:`scipy.sparse.csr_array` (dtype `float32`)
+    Distances to each observation’s neighbors, each row sorted by distance.
+`adata.uns['neighbors']` : :class:`dict`
+    neighbors parameters, and the `.obsp` keys the matrices were written to.
+    The parameters include the settings of `search` (from its `get_params`)
+    and of `refine` (from a :func:`functools.partial`)."""
+
 _doc_outs = dict(
     connectivities=(
         "The weighted adjacency matrix. "
