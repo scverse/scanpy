@@ -49,7 +49,7 @@ def test_rank_genes_groups_with_renamed_categories_use_rep():
 
 def test_rank_genes_groups_with_unsorted_groups():
     adata = sc.datasets.blobs(n_variables=10, n_centers=5, n_observations=200)
-    adata._sanitize()
+    adata.strings_to_categoricals()
     adata.rename_categories("blobs", ["Zero", "One", "Two", "Three", "Four"])
     bdata = adata.copy()
     sc.tl.rank_genes_groups(
