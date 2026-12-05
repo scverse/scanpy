@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pandas as pd
 from pandas.api.types import CategoricalDtype
 from scverse_misc import Deprecation, deprecated_arg
@@ -193,22 +194,26 @@ def dendrogram(  # noqa: PLR0913
     rep_df.index = categorical
     categories: pd.Index = rep_df.index.categories
 
-    # aggregate values within categories using 'mean'
-    mean_df = (
-        rep_df
-        .groupby(level=0, observed=True)
-        .mean()
-        .loc[categories]  # Fixed ordering for pandas < 2
-    )
+    # aggregate values within categories using 'mean'.
+    # Categories without observations get all-NaN rows (and correlations).
+    mean_df = rep_df.groupby(level=0, observed=True).mean().reindex(categories)
+    observed = categories.isin(rep_df.index.unique())
+    if not observed.all():
+        logg.warning(
+            f"Categories {categories[~observed].tolist()} of {categorical.name!r} "
+            "have no observations. They are not clustered and are placed "
+            "at the end of the dendrogram."
+        )
 
     import scipy.cluster.hierarchy as sch
     from scipy.spatial import distance
 
     corr_matrix = mean_df.T.corr(method=cor_method).clip(-1, 1)
-    corr_condensed = distance.squareform(1 - corr_matrix)
+    corr_condensed = distance.squareform(1 - corr_matrix.loc[observed, observed])
     z_var = sch.linkage(
         corr_condensed, method=linkage_method, optimal_ordering=optimal_ordering
     )
+    z_var = _add_unobserved_leaves(z_var, observed)
     dendro_info = sch.dendrogram(z_var, labels=list(categories), no_plot=True)
 
     dat = dict(
@@ -228,3 +233,28 @@ def dendrogram(  # noqa: PLR0913
     logg.info(f"Storing dendrogram info using `.uns[{key!r}]`")
     adata.uns[key] = dat
     return None
+
+
+def _add_unobserved_leaves(z_var: np.ndarray, observed: np.ndarray) -> np.ndarray:
+    """Extend a linkage over the observed categories to all categories.
+
+    `z_var` is a linkage matrix over the categories where `observed` is `True`.
+    Its leaves are renumbered to their position among all categories,
+    and each unobserved category is joined to the root at the root’s height,
+    so it ends up after the clustered categories in the dendrogram.
+    """
+    if observed.all():
+        return z_var
+    n_obs, n_all = int(observed.sum()), len(observed)
+    leaf_ids = np.flatnonzero(observed)
+    ids = z_var[:, :2].astype(int)
+    z_full = z_var.copy()
+    z_full[:, :2] = np.where(
+        ids < n_obs, leaf_ids[np.minimum(ids, n_obs - 1)], ids - n_obs + n_all
+    )
+    height = z_var[-1, 2]
+    extra = [
+        [n_all + n_obs - 2 + i, leaf, height, n_obs + i + 1]
+        for i, leaf in enumerate(np.flatnonzero(~observed))
+    ]
+    return np.vstack([z_full, extra])
