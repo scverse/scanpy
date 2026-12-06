@@ -893,3 +893,22 @@ def test_hvg_batch(flavor: str) -> None:
     for batch in [A.obs["batch"], "obs.batch"]:
         res = sc.pp.highly_variable_genes(adata, batch=batch, **kw)
         pd.testing.assert_frame_equal(res, expected)
+
+
+def test_hvg_docstring_returns() -> None:
+    """`Returns` lists `adata.uns['hvg']` once and keeps `variances_norm` clean (#4589)."""
+    doc = sc.pp.highly_variable_genes.__doc__
+    assert doc is not None
+    assert doc.count("`adata.uns['hvg']`") == 1
+    variances_norm_lines = [
+        line.strip()
+        for line in doc.splitlines()
+        if "`adata.var['variances_norm']`" in line
+    ]
+    assert variances_norm_lines == [
+        "`adata.var['variances_norm']` : :class:`pandas.Series` (dtype `float`)"
+    ]
+    assert (
+        "For `flavor='seurat_v3'`/`'seurat_v3_paper'`, normalized variance per gene"
+        in doc
+    )
