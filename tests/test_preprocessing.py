@@ -641,19 +641,25 @@ def test_downsample_counts_per_cell(
 
 
 @pytest.mark.parametrize("replace", [True, False], ids=["replace", "no_replace"])
+@pytest.mark.parametrize(
+    "as_ref", [False, pytest.param(True, marks=needs.anndata_acc)], ids=["arr", "ref"]
+)
 def test_downsample_counts_per_cell_multiple_targets(
-    *, count_matrix_format: _MatrixFormat, replace: bool, dtype: DTypeLike
+    *, count_matrix_format: _MatrixFormat, replace: bool, as_ref: bool, dtype: DTypeLike
 ) -> None:
     rng = np.random.default_rng()
     targets = rng.integers(500, 1500, (1000,))
     x = rng.integers(0, 100, (1000, 100)) * rng.binomial(1, 0.3, (1000, 100))
     x = x.astype(dtype)
-    adata = AnnData(X=count_matrix_format(x).astype(dtype))
+    adata = AnnData(X=count_matrix_format(x).astype(dtype), obs=dict(target=targets))
     initial_totals = np.ravel(adata.X.sum(axis=1))
     with pytest.raises(ValueError, match=r"counts_per_cell.*length as number of obs"):
         sc.pp.downsample_counts(adata, counts_per_cell=[40, 10], replace=replace)
     res = sc.pp.downsample_counts(
-        adata, counts_per_cell=targets, replace=replace, out=True
+        adata,
+        counts_per_cell="obs.target" if as_ref else targets,
+        replace=replace,
+        out=True,
     )
     new_totals = np.ravel(res.sum(axis=1))
     if isinstance(res, CSBase):

@@ -510,9 +510,12 @@ def adata_rgg(adata_rgg_module: AnnData) -> AnnData:
     return adata_rgg_module.copy()
 
 
-def test_rank_genes_groups_df(adata_rgg: AnnData):
+def test_rank_genes_groups_df(adata_rgg: AnnData) -> None:
     dedf = sc.get.rank_genes_groups_df(adata_rgg, "a")
     assert dedf["pvals"].value_counts()[1.0] == 2
+    adata_rgg.var["sym"] = adata_rgg.var_names.str.upper()
+    dedf_sym = sc.get.rank_genes_groups_df(adata_rgg, "a", gene_symbols="sym")
+    assert (dedf_sym["sym"] == dedf["names"].str.upper()).all()
     assert sc.get.rank_genes_groups_df(adata_rgg, "a", log2fc_max=0.1).shape[0] == 2
     assert sc.get.rank_genes_groups_df(adata_rgg, "a", log2fc_min=0.1).shape[0] == 1
     assert sc.get.rank_genes_groups_df(adata_rgg, "a", pval_cutoff=0.9).shape[0] == 1

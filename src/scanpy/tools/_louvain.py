@@ -170,9 +170,9 @@ def louvain(  # noqa: PLR0913
     )
     if restrict_to is not None:
         restrict_key, restrict_categories = restrict_to
+        restrict_groups = adata.obs[restrict_key]
         adjacency, restrict_indices = restrict_adjacency(
-            adata,
-            restrict_key,
+            restrict_groups,
             restrict_categories=restrict_categories,
             adjacency=adjacency,
         )
@@ -199,8 +199,7 @@ def louvain(  # noqa: PLR0913
         raise ValueError(msg)
     if restrict_to is not None:
         groups = rename_groups(
-            adata,
-            restrict_key=restrict_key,
+            restrict_groups,
             restrict_categories=restrict_categories,
             restrict_indices=restrict_indices,
             groups=groups,
