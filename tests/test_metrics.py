@@ -363,7 +363,9 @@ def test_modularity_adata(
     sc.settings.preset = preset
     adata = pbmc3k()
     sc.pp.pca(adata)
-    sc.pp.neighbors(adata)
+    # the scanpy 2 `neighbors` has no default for `use`
+    is_v2 = preset is sc.Preset.ScanpyV2Preview
+    sc.pp.neighbors(adata, **(dict(use="obsm.pca") if is_v2 else {}))
     sc.tl.leiden(adata, flavor="igraph")
 
     scores = {}
