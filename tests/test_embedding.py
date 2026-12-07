@@ -73,13 +73,40 @@ def test_umap_init_dtype(*, out: str | bool, key_obsm: str, key_uns: str):
 
 
 @needs.igraph
-def test_umap_init_paga():
+@pytest.mark.parametrize(
+    "func",
+    [
+        pytest.param(sc.tl.umap, id="umap"),
+        pytest.param(partial(sc.tl.draw_graph, layout="fr"), id="draw_graph"),
+    ],
+)
+@pytest.mark.parametrize(
+    "acc",
+    [
+        pytest.param(False, id="str"),
+        pytest.param(True, id="acc", marks=needs.anndata_uns_acc),
+    ],
+)
+def test_init_paga(func: Callable[..., object], *, acc: bool) -> None:
     pbmc = pbmc68k_reduced()[:100, :].copy()
-    sc.tl.paga(pbmc)
+    pbmc.uns.pop("paga", None)
+    if acc:
+        from anndata.acc import A
+
+        out = init_pos = A.uns["mine"]
+    else:
+        out, init_pos = False, "paga"
+    res = sc.tl.paga(pbmc, out=True)
+    sc.tl.paga(pbmc, out=out)
     # usually computed by `sc.pl.paga` (tested together in scanpy-v1-plotting)
-    n_groups = len(pbmc.obs[pbmc.uns["paga"]["groups"]].cat.categories)
-    pbmc.uns["paga"]["pos"] = np.random.default_rng(0).random((n_groups, 2))
-    sc.tl.umap(pbmc, init_pos="paga")
+    pbmc.uns["mine" if acc else "paga"]["pos"] = np.random.default_rng(0).random((
+        len(res["sizes"]),
+        2,
+    ))
+    func(pbmc, init_pos=init_pos)
+    if acc:
+        with pytest.raises(ValueError, match=r"not a result of `tl\.paga`"):
+            func(pbmc, init_pos=A.uns["umap"])
 
 
 @pytest.mark.parametrize(

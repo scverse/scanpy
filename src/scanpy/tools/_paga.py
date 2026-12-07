@@ -11,7 +11,7 @@ from .. import _utils
 from .. import logging as logg
 from .._docs import DEPR_NEIGHBORS_KEY, doc_out_key
 from .._utils import _doc_params, own_deprecations
-from ..get._out import _out_key, deprecated_copy
+from ..get._out import _out_uns, deprecated_copy
 from ..get._use import _obs_col
 from ..neighbors import Neighbors
 from ..neighbors._common import _neighbors_view
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     import pandas as pd
     from anndata import AnnData
 
-    from ..get._types import AdRef, GraphAcc
+    from ..get._types import AdRef, GraphAcc, ItemAcc
 
 _AVAIL_MODELS = {"v1.0", "v1.2"}
 
@@ -34,6 +34,7 @@ _AVAIL_MODELS = {"v1.0", "v1.2"}
     use=doc_use_neighbors(meta=True),
     out=doc_out_key(
         "the abstracted graph",
+        example="A.uns['paga_leiden']",
         default="`.uns['paga']` (and the group sizes to `.uns[f'{groups}_sizes']`)",
     ),
 )
@@ -46,7 +47,7 @@ def paga(
     use_rna_velocity: bool = False,
     model: Literal["v1.2", "v1.0"] = "v1.2",
     use: GraphAcc | str | None = None,
-    out: bool = False,
+    out: ItemAcc | str | bool = False,
     # deprecated
     neighbors_key: str | None = None,
     copy: bool = False,
@@ -71,7 +72,8 @@ def paga(
     .. note::
         Note that you can use the result of :func:`~scanpy.pl.paga` in
         :func:`~scanpy.tl.umap` and :func:`~scanpy.tl.draw_graph` via
-        `init_pos='paga'` to get single-cell embeddings that are typically more
+        `init_pos='paga'` (or e.g. `init_pos=A.uns['paga_leiden']` for `out=A.uns['paga_leiden']`)
+        to get single-cell embeddings that are typically more
         faithful to the global topology.
 
     .. array-support:: tl.paga
@@ -143,6 +145,7 @@ def paga(
     pl.paga_compare
 
     """
+    dest = _out_uns(out, None, default="paga")
     if _neighbors_view(adata, use, neighbors_key) is None:
         msg = "You need to run `pp.neighbors` first to compute a neighborhood graph."
         raise ValueError(msg)
@@ -162,19 +165,20 @@ def paga(
         msg = f"`groups` key {groups!r} not found in `adata.obs`."
         raise KeyError(msg)
 
-    key = _out_key(out, None, kind="uns", default="paga")
     _utils.sanitize_anndata(adata)
     start = logg.info("running PAGA")
     paga = PAGA(adata, groups, model=model, use=use, neighbors_key=neighbors_key)
     # connectivities and transitions are computed in separate calls, so merge them
-    res = {} if key is True else adata.uns.setdefault(key, {})
+    if dest is not True and not dest.isin(adata):
+        adata[dest] = {}
+    res = {} if dest is True else adata[dest]
     if not use_rna_velocity:
         paga.compute_connectivities()
         res["connectivities"] = paga.connectivities
         res["connectivities_tree"] = paga.connectivities_tree
         # res['expected_n_edges_random'] = paga.expected_n_edges_random
         sizes = np.array(paga.ns)
-        if key is True:
+        if dest is True:
             res["sizes"] = sizes
         else:
             adata.uns[f"{groups}_sizes"] = sizes
@@ -195,7 +199,7 @@ def paga(
             "    'paga/connectivities_tree', connectivities subtree (adata.uns)"
         ),
     )
-    return res if key is True else None
+    return res if dest is True else None
 
 
 class PAGA:

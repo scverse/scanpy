@@ -9,7 +9,7 @@ from pandas.api.types import CategoricalDtype
 from scverse_misc import Deprecation, deprecated_arg
 
 from .. import logging as logg
-from .._docs import DEPR_RAW, doc_out_key
+from .._docs import DEPR_KEY_ADDED, DEPR_RAW, doc_out_key
 from .._utils import (
     _doc_params,
     check_use_raw,
@@ -17,7 +17,7 @@ from .._utils import (
     raise_not_implemented_error_if_backed_type,
 )
 from ..get import obs_df
-from ..get._out import _legacy_out, _out_key
+from ..get._out import _legacy_out, _out_uns
 from ..get._types import AdRef
 from ..get._uns import _use_to_uns
 from ..get._use import _obs_col, _resolve_obs
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
     from anndata import AnnData
 
-    from ..get._types import RepAcc
+    from ..get._types import ItemAcc, RepAcc
 
 
 @_doc_params(
@@ -38,13 +38,12 @@ if TYPE_CHECKING:
     use_rep=doc_use_rep,
     out=doc_out_key(
         "the dendrogram information",
+        example="A.uns['dendro']",
         default="`.uns[f'dendrogram_{groupby}']` (with `groupby` joined by `_`)",
-        key_added=(
-            "Name of the :attr:`~anndata.AnnData.uns` entry to write to instead "
-            "(until there are `.uns` accessors)."
-        ),
+        key_added="`key_added='k'` is `out=A.uns['k']`.",
     ),
 )
+@deprecated_arg("key_added", DEPR_KEY_ADDED)
 @deprecated_arg("use_rep", Deprecation("1.13.0", "Use `use` instead."))
 @deprecated_arg("use_raw", DEPR_RAW)
 @deprecated_arg(
@@ -61,9 +60,9 @@ def dendrogram(  # noqa: PLR0913
     cor_method: str = "pearson",
     linkage_method: str = "complete",
     optimal_ordering: bool = False,
-    out: bool = False,
-    key_added: str | None = None,
+    out: ItemAcc | str | bool = False,
     # deprecated
+    key_added: str | None = None,
     use_rep: str | None = None,
     inplace: bool = True,
 ) -> dict[str, Any] | None:
@@ -122,9 +121,10 @@ def dendrogram(  # noqa: PLR0913
 
     Returns
     -------
-    Returns a `dict` with dendrogram information if `out=True`, else `None`. Sets the following field:
+    Returns a `dict` with dendrogram information if `out=True`, else `None`.
+    By default sets the following field (see `out` for others):
 
-    `adata.uns[f'dendrogram_{{groupby}}' | key_added]` : :class:`dict`
+    `adata.uns[f'dendrogram_{{groupby}}']` : :class:`dict`
         Dendrogram information.
 
     Examples
@@ -152,7 +152,7 @@ def dendrogram(  # noqa: PLR0913
         groupby = [groupby]
     groupby = [_obs_col(g, param="groupby") for g in groupby]
     default = f"dendrogram_{'_'.join(groupby)}"
-    key = _out_key(out, key_added, kind="uns", default=default)
+    dest = _out_uns(out, key_added, default=default)
     raise_not_implemented_error_if_backed_type(adata.X, "dendrogram")
     if use is not None:
         use = _resolve_obs(use, rep=True)
@@ -223,8 +223,8 @@ def dendrogram(  # noqa: PLR0913
         correlation_matrix=corr_matrix.values,
     )
 
-    if key is True:
+    if dest is True:
         return dat
-    logg.info(f"Storing dendrogram info using `.uns[{key!r}]`")
-    adata.uns[key] = dat
+    logg.info(f"Storing dendrogram info using `{dest!r}`")
+    adata[dest] = dat
     return None

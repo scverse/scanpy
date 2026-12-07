@@ -63,6 +63,7 @@ class needs(QuietMarkDecorator, Enum):  # noqa: N801
 
     scanpy2 = "scanpy[scanpy2]"
     anndata_acc = "anndata>=0.13.3"
+    anndata_uns_acc = "anndata>=0.14"
 
     colour = "colour-science"
     dask = auto()
