@@ -4,10 +4,11 @@ from importlib.util import find_spec
 from typing import TYPE_CHECKING, Literal, cast
 
 import numpy as np
-from scverse_misc import deprecated_arg
+from scverse_misc import Deprecation, deprecated_arg
 
 from .. import _utils
 from .. import logging as logg
+from .._compat import warn
 from .._docs import (
     DEPR_ADJACENCY,
     DEPR_NEIGHBORS_KEY,
@@ -16,7 +17,7 @@ from .._docs import (
     doc_rng,
 )
 from .._keys import _embedding_keys
-from .._settings import Default
+from .._settings import Default, Preset, settings
 from .._utils import _doc_params, get_literal_vals
 from .._utils.random import (
     _accepts_legacy_random_state,
@@ -25,8 +26,7 @@ from .._utils.random import (
     _set_igraph_rng,
 )
 from ..get._out import _out_key, deprecated_copy
-from ..get._types import MultiAcc
-from ..get._use import _resolve_ref
+from ..get._use import _resolve_obsm
 from ..neighbors._common import _use_graph
 from ._docs import doc_use_neighbors
 from ._utils import get_init_pos_from_paga
@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
     from .._compat import CSBase
     from .._utils.random import RNGLike, SeedLike
-    from ..get._types import GraphAcc
+    from ..get._types import GraphAcc, MultiAcc
 
 
 type _Layout = Literal["fr", "drl", "kk", "grid_fr", "lgl", "rt", "rt_circular", "fa"]
@@ -64,6 +64,10 @@ type _Layout = Literal["fr", "drl", "kk", "grid_fr", "lgl", "rt", "rt_circular",
 @deprecated_arg("adjacency", DEPR_ADJACENCY)
 @deprecated_arg("neighbors_key", DEPR_NEIGHBORS_KEY)
 @deprecated_arg("obsp", DEPR_OBSP_GRAPH)
+@deprecated_arg(
+    "key_added_ext",
+    Deprecation("1.13.0", "Use `out` instead, e.g. `out=A.obsm['k']`."),
+)
 @deprecated_copy
 def draw_graph(  # noqa: PLR0913
     adata: AnnData,
@@ -120,12 +124,12 @@ def draw_graph(  # noqa: PLR0913
 
         Applies to layouts with random initialization like `'fr'`.
     init_pos
-        `'paga'`/`True`, `None`/`False`, or a 2d `.obsm` entry, e.g. `A.obsm['umap']`.
-        Other :class:`str`\ s are :meth:`~anndata.acc.AdAcc.resolve`\ d
-        if :attr:`scanpy.settings.preset` is :attr:`~scanpy.Preset.ScanpyV2Preview`
-        (e.g. `'obsm.umap'`), otherwise they are keys of `.obsm`.
+        `'paga'`, `None`, or a 2d `.obsm` entry, e.g. `A.obsm['umap']`.
+        If :attr:`scanpy.settings.preset` is :attr:`~scanpy.Preset.ScanpyV1`,
+        it can also be a key of `.obsm`.
         Use precomputed coordinates for initialization.
-        If `False`/`None` (the default), initialize randomly.
+        If `None` (the default), initialize randomly.
+        The deprecated `True` and `False` mean `'paga'` and `None`.
     {use}
     {out}
     adjacency
@@ -217,16 +221,25 @@ def _init_coords(
     adjacency: CSBase,
     rng: np.random.Generator,
 ) -> NDArray[np.floating]:
-    if isinstance(init_pos, str) and init_pos != "paga":
-        init_pos = _resolve_ref(init_pos, vec=False)
-    if isinstance(init_pos, MultiAcc):
-        return cast("NDArray[np.floating]", adata[init_pos])
-    if init_pos in adata.obsm:
+    if isinstance(init_pos, bool):
+        new = "'paga'" if init_pos else "None"
+        msg = f"Passing `init_pos={init_pos}` is deprecated, use `init_pos={new}` instead."
+        warn(msg, FutureWarning)
+        init_pos = "paga" if init_pos else None
+    if init_pos is None:
+        _if_legacy_apply_global(rng)
+        return rng.random((adjacency.shape[0], 2))
+    if not isinstance(init_pos, str):
+        return cast("NDArray[np.floating]", adata[_resolve_obsm(init_pos)])
+    v1 = settings.preset is Preset.ScanpyV1
+    if v1 and init_pos in adata.obsm:
         return cast("NDArray[np.floating]", adata.obsm[init_pos])
-    if init_pos:  # "paga" or True
+    if init_pos == "paga":
         return get_init_pos_from_paga(adata, adjacency=adjacency, rng=rng)
-    _if_legacy_apply_global(rng)
-    return rng.random((adjacency.shape[0], 2))
+    msg = f"Unknown `init_pos` {init_pos!r}, expected 'paga', None, or an accessor like `A.obsm['umap']`."
+    if v1:
+        msg += " Or a key of `.obsm`."
+    raise ValueError(msg)
 
 
 def _igraph_positions(

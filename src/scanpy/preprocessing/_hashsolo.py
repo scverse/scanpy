@@ -44,7 +44,7 @@ from .._utils import _doc_params, check_nonnegative_integers
 from .._utils._doctests import doctest_needs
 from ..get._out import _out_dests, _write_dests
 from ..get._types import MultiAcc
-from ..get._use import _get_arr, _get_vec
+from ..get._use import _get_arr, _get_vec, _ref_names, _resolve_strs
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -213,21 +213,13 @@ def _hashsolo(
     return probs
 
 
-def _ref_name(ref: AdRef | str) -> str:
-    """Get the name of the barcode a `ref` points to, e.g. `A.X[:, "Hash1"]` → `Hash1`."""
-    if isinstance(ref, str):
-        return ref
-    idx = ref.idx[-1] if isinstance(ref.idx, tuple) else ref.idx
-    return str(idx)
-
-
 def _get_hashes(
     adata: AnnData, hashes: MultiAcc | Collection[AdRef] | Collection[str]
 ) -> tuple[NDArray, NDArray[np.str_]]:
     """Get the hashing count matrix and each hashing barcode’s name."""
     if not isinstance(hashes, MultiAcc):
         data = np.column_stack(_get_vec(adata, hashes, dim="obs"))
-        return data, np.array([_ref_name(ref) for ref in hashes])
+        return data, np.array(_ref_names(_resolve_strs(hashes)))
     # a `MultiAcc` such as `A.obsm["hto"]` refers to all of its columns
     data = _get_arr(adata, hashes, dim="obs")
     if isinstance(data, pd.DataFrame):

@@ -52,7 +52,14 @@ from ..get._out import (
     deprecated_copy,
 )
 from ..get._types import AdRef
-from ..get._use import _check_mask, _get_arr, _obs_df, _ref_arg, _resolve_obs
+from ..get._use import (
+    _check_mask,
+    _get_arr,
+    _get_vec,
+    _obs_df,
+    _ref_arg,
+    _resolve_obs,
+)
 from ._distributed import materialize_as_ndarray
 
 if TYPE_CHECKING:
@@ -956,7 +963,7 @@ def _subset_sampled(
 @deprecated_copy
 def downsample_counts(
     adata: AnnData,
-    counts_per_cell: int | Collection[int] | None = None,
+    counts_per_cell: int | Collection[int] | AdRef | str | None = None,
     total_counts: int | None = None,
     *,
     rng: SeedLike | RNGLike | None = None,
@@ -966,7 +973,7 @@ def downsample_counts(
     # deprecated
     copy: bool = False,
 ) -> AnnData | np.ndarray | CSBase | None:
-    """Downsample counts from count matrix.
+    r"""Downsample counts from count matrix.
 
     If `counts_per_cell` is specified, each cell will downsampled.
     If `total_counts` is specified, expression matrix will be downsampled to
@@ -982,7 +989,9 @@ def downsample_counts(
         Target total counts per cell. If a cell has more than 'counts_per_cell',
         it will be downsampled to this number. Resulting counts can be specified
         on a per cell basis by passing an array.Should be an integer or integer
-        ndarray with same length as number of obs.
+        ndarray with same length as number of obs, or a reference to one,
+        e.g. `A.obs['target']`. :class:`str`\ s are :meth:`anndata.acc.AdAcc.resolve`\ d,
+        e.g. `'obs.target'`.
     total_counts
         Target total counts. If the count matrix has more than `total_counts`
         it will be downsampled to have this number.
@@ -1012,6 +1021,8 @@ def downsample_counts(
     if total_counts is not None:
         x = _downsample_total_counts(x, total_counts, rng=rng, replace=replace)
     elif counts_per_cell is not None:
+        if isinstance(counts_per_cell, AdRef | str):
+            counts_per_cell = _get_vec(adata, counts_per_cell, dim="obs")
         x = _downsample_per_cell(x, counts_per_cell, rng=rng, replace=replace)
     return _write_out(adata, x, out=out, use=use)
 
