@@ -69,3 +69,7 @@ You can cite the scverse publication as follows:
 > *Nat Biotechnol.* 2023 Apr 10. doi: [10.1038/s41587-023-01733-8](https://doi.org/10.1038/s41587-023-01733-8).
 
 [contribution guide]: CONTRIBUTING.md
+
+## Related MCP resources
+
+- [NIH RxNorm Drug Terminology MCP](https://mcpstamp.com/free-servers/nih-rxnorm-drug-terminology-mcp/) offers zero-key normalization for drug names, active ingredients, and RxCUI identifiers in MCP clients.
