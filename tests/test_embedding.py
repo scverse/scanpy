@@ -124,13 +124,9 @@ def test_umap_init_pos_unknown(preset: sc.Preset) -> None:
 @pytest.mark.parametrize(
     ("preset", "key_obsm", "key_uns"),
     [
-        pytest.param(sc.Preset.ScanpyV1, "X_densmap", "densmap", id="v1"),
+        pytest.param(sc.Preset.ScanpyV1, "X_umap", "umap", id="v1"),
         pytest.param(
-            sc.Preset.ScanpyV2Preview,
-            "densmap",
-            "densmap",
-            marks=needs.scanpy2,
-            id="v2",
+            sc.Preset.ScanpyV2Preview, "umap", "umap", marks=needs.scanpy2, id="v2"
         ),
     ],
 )
@@ -138,7 +134,6 @@ def test_densmap(preset: sc.Preset, key_obsm: str, key_uns: str) -> None:
     # don’t subset: that leaves cells with no neighbors, which densMAP can’t handle
     pbmc = pbmc68k_reduced()  # load before preset: cached
     sc.settings.preset = preset
-    obsm_before = dict(pbmc.obsm)
 
     # Checking that the results are reproducible
     sc.tl.umap(pbmc, method="densmap", rng=0)
@@ -147,9 +142,6 @@ def test_densmap(preset: sc.Preset, key_obsm: str, key_uns: str) -> None:
     d2 = pbmc.obsm[key_obsm].copy()
     assert_array_equal(d1, d2)
     assert pbmc.uns[key_uns]["params"]["dens_lambda"] == 2.0
-    # a densMAP doesn’t overwrite a UMAP
-    assert set(pbmc.obsm) - set(obsm_before) == {key_obsm}
-    assert all(pbmc.obsm[k] is v for k, v in obsm_before.items())
 
     # Checking if specifying rng works, arrays shouldn't be equal
     sc.tl.umap(pbmc, method="densmap", rng=1234)

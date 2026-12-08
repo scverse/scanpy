@@ -9,7 +9,7 @@ from sklearn.utils import check_array
 from .. import logging as logg
 from .._compat import pkg_version
 from .._docs import DEPR_KEY_ADDED, DEPR_NEIGHBORS_KEY, doc_out_key, doc_rng
-from .._keys import _embedding_keys, _EmbeddingKeys
+from .._keys import _embedding_keys
 from .._settings import Default, Preset, settings
 from .._utils import _doc_params, get_literal_vals
 from .._utils.random import (
@@ -173,7 +173,6 @@ def umap(  # noqa: PLR0913
             Umap’s simplical set embedding.
         ``'densmap'``
             Umap’s simplical set embedding with `densmap=True` :cite:p:`Narayan2021`.
-            By default, the result is stored as `densmap` instead of `umap` (see `out`).
     method_kwds
         Additional method parameters.
 
@@ -219,13 +218,6 @@ def umap(  # noqa: PLR0913
         UMAP coordinates of data.
     `adata.uns['umap']` : :class:`dict`
         UMAP parameters.
-
-    If `method='densmap'`, these are instead:
-
-    `adata.obsm['X_densmap']` : :class:`numpy.ndarray` (dtype `float`)
-        densMAP coordinates of data.
-    `adata.uns['densmap']` : :class:`dict`
-        densMAP parameters.
 
     """
     non_deterministic = rng is None
@@ -300,7 +292,7 @@ def umap(  # noqa: PLR0913
     if key is True:
         logg.info("    finished", time=start)
         return x_umap
-    keys = _umap_keys(key, method=method)
+    keys = _embedding_keys("umap", key)
     adata.uns[keys.uns] = dict(params=params)
     adata.obsm[keys.obsm] = x_umap  # annotate samples with UMAP coordinates
     logg.info(
@@ -313,23 +305,6 @@ def umap(  # noqa: PLR0913
         ),
     )
     return None
-
-
-def _umap_keys(
-    key: str | Default | None, *, method: Literal["umap", "densmap"]
-) -> _EmbeddingKeys:
-    """Get the keys at which to store the embedding.
-
-    By default, a densMAP is stored next to, not over, a UMAP,
-    e.g. at `.obsm['X_densmap']` instead of `.obsm['X_umap']`.
-    """
-    keys = _embedding_keys("umap", key)
-    if method != "densmap" or not isinstance(key, Default):
-        return keys
-    return _EmbeddingKeys(
-        uns=keys.uns.replace("umap", "densmap"),
-        obsm=keys.obsm.replace("umap", "densmap"),
-    )
 
 
 def _densmap_kwds(
