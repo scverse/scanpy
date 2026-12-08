@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 from numpy.testing import assert_array_almost_equal, assert_array_equal, assert_raises
+from sklearn.mixture import GaussianMixture
 
 import scanpy as sc
 from testing.scanpy._helpers.data import pbmc68k_reduced
@@ -131,6 +132,87 @@ def test_init_pos_unknown(preset: sc.Preset, func: Callable[..., object]) -> Non
         func(pbmc, init_pos="spectal")
     with pytest.raises(ValueError, match=r"Unknown `init_pos` 'obsm\.X_pca'"):
         func(pbmc, init_pos="obsm.X_pca")
+
+
+@pytest.mark.parametrize(
+    ("preset", "key_obsm", "key_uns"),
+    [
+        pytest.param(sc.Preset.ScanpyV1, "X_umap", "umap", id="v1"),
+        pytest.param(
+            sc.Preset.ScanpyV2Preview, "umap", "umap", marks=needs.scanpy2, id="v2"
+        ),
+    ],
+)
+def test_densmap(preset: sc.Preset, key_obsm: str, key_uns: str) -> None:
+    # don’t subset: that leaves cells with no neighbors, which densMAP can’t handle
+    pbmc = pbmc68k_reduced()  # load before preset: cached
+    sc.settings.preset = preset
+
+    # Checking that the results are reproducible
+    sc.tl.umap(pbmc, method="densmap", rng=0)
+    d1 = pbmc.obsm[key_obsm].copy()
+    sc.tl.umap(pbmc, method="densmap", rng=0)
+    d2 = pbmc.obsm[key_obsm].copy()
+    assert_array_equal(d1, d2)
+    assert pbmc.uns[key_uns]["params"]["dens_lambda"] == 2.0
+
+    # Checking if specifying rng works, arrays shouldn't be equal
+    sc.tl.umap(pbmc, method="densmap", rng=1234)
+    d3 = pbmc.obsm[key_obsm].copy()
+    assert_raises(AssertionError, assert_array_equal, d1, d3)
+
+    # Checking if specifying dens_lambda works, arrays shouldn't be equal
+    sc.tl.umap(pbmc, method="densmap", method_kwds=dict(dens_lambda=2.3456), rng=0)
+    d4 = pbmc.obsm[key_obsm].copy()
+    assert_raises(AssertionError, assert_array_equal, d1, d4)
+    assert pbmc.uns[key_uns]["params"]["dens_lambda"] == 2.3456
+
+
+@needs.anndata_acc
+def test_densmap_out_acc(pbmc_small: AnnData) -> None:
+    """An explicit `out` is used for densMAP too."""
+    sc.tl.umap(pbmc_small, method="densmap", out="obsm.custom", rng=0)
+    assert "custom" in pbmc_small.obsm
+    assert "dens_lambda" in pbmc_small.uns["custom"]["params"]
+
+
+def test_umap_raises_for_unsupported_method():
+    pbmc = pbmc68k_reduced()[:100].copy()
+    with pytest.raises(ValueError, match=r"Unknown method 'method_does_not_exist'"):
+        sc.tl.umap(pbmc, method="method_does_not_exist")
+
+
+def test_densmap_raises_for_unknown_method_kwds():
+    pbmc = pbmc68k_reduced()[:100].copy()
+    with pytest.raises(TypeError, match=r"Unknown `method_kwds`.*'lambda'"):
+        sc.tl.umap(pbmc, method="densmap", method_kwds=dict(**{"lambda": 1.0}))
+
+
+def get_mean_ellipse_area(gm: GaussianMixture) -> np.floating:
+    """Get the mean of the ellipse areas of a fitted Gaussian mixture model’s components.
+
+    Adapted from https://scikit-learn.org/stable/auto_examples/mixture/plot_gmm_covariances.html
+    """
+    result = []
+    covariances = np.asarray(gm.covariances_, dtype=np.float64)
+    for i in range(gm.n_components):
+        v, _ = np.linalg.eigh(covariances[i][:2, :2])
+        width, height = 2.0 * np.sqrt(2.0) * np.sqrt(v)
+        result.append(np.pi * width * height)
+    return np.mean(np.array(result))
+
+
+def test_densmap_differs_from_umap():
+    """DensMAP clusters’ GMM ellipses have a larger area on average than UMAP’s."""
+    pbmc = pbmc68k_reduced()
+    rng = 1234
+    n_components = pbmc.obs["louvain"].nunique()
+    mean_areas = {}
+    for method in ["densmap", "umap"]:
+        x_map = sc.tl.umap(pbmc, method=method, rng=rng, out=True)
+        gm = GaussianMixture(n_components=n_components, random_state=rng).fit(x_map)
+        mean_areas[method] = get_mean_ellipse_area(gm)
+    assert mean_areas["densmap"] > mean_areas["umap"]
 
 
 @pytest.mark.parametrize("rng_arg", ["rng", "random_state"])
