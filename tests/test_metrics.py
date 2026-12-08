@@ -366,15 +366,17 @@ def test_modularity_adata(
     sc.pp.neighbors(adata)
     sc.tl.leiden(adata, flavor="igraph")
 
+    # V1 strings are column names, V2 ones are resolved
+    labels = "leiden" if preset is sc.Preset.ScanpyV1 else "obs.leiden"
     scores = {}
     with monkeypatch.context() as m:
         # make sure we don’t calculate it
         m.delattr(sc.metrics._metrics, "modularity_array")
-        scores["retrieve"] = modularity(adata, labels="leiden", mode="retrieve")
+        scores["retrieve"] = modularity(adata, mode="retrieve")  # default labels
     del adata.uns["leiden"]["modularity"]  # make sure it’s not retrieved
-    scores["calculate"] = modularity(adata, labels="leiden", mode="calculate")
+    scores["calculate"] = modularity(adata, labels=labels, mode="calculate")
     assert "modularity" not in adata.uns["leiden"]
-    scores["update"] = modularity(adata, labels="leiden", mode="update")
+    scores["update"] = modularity(adata, labels=labels, mode="update")
 
     for name, s in scores.items():
         with subtests.test("bounds", score=name):
@@ -389,7 +391,9 @@ def test_modularity_adata(
 @pytest.mark.parametrize(
     ("labels", "args", "pat"),
     [
-        pytest.param(["A"] * 3, dict(mode="retrieve"), r"labels.*string", id="labels"),
+        pytest.param(
+            ["A"] * 3, dict(mode="retrieve"), r"labels.*reference", id="labels"
+        ),
         pytest.param("label", dict(is_directed=True), r"undirected", id="is_directed"),
     ],
 )

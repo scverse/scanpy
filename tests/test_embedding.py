@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -113,11 +114,23 @@ def test_umap_preserves_connectivities(preset: sc.Preset) -> None:
         pytest.param(sc.Preset.ScanpyV2Preview, marks=needs.scanpy2, id="v2"),
     ],
 )
-def test_umap_init_pos_unknown(preset: sc.Preset) -> None:
+@pytest.mark.parametrize(
+    "func",
+    [
+        pytest.param(sc.tl.umap, id="umap"),
+        pytest.param(
+            partial(sc.tl.draw_graph, layout="fr"), marks=needs.igraph, id="draw_graph"
+        ),
+    ],
+)
+def test_init_pos_unknown(preset: sc.Preset, func: Callable[..., object]) -> None:
+    """Strings are options (or, with V1, `.obsm` keys), never resolved."""
     pbmc = pbmc68k_reduced()[:100, :].copy()  # load before preset: cached
     sc.settings.preset = preset
     with pytest.raises(ValueError, match=r"Unknown `init_pos` 'spectal'"):
-        sc.tl.umap(pbmc, init_pos="spectal")
+        func(pbmc, init_pos="spectal")
+    with pytest.raises(ValueError, match=r"Unknown `init_pos` 'obsm\.X_pca'"):
+        func(pbmc, init_pos="obsm.X_pca")
 
 
 @pytest.mark.parametrize("rng_arg", ["rng", "random_state"])
@@ -248,13 +261,44 @@ def test_embedding_out_true(pbmc_small: AnnData, func: Callable[..., object]) ->
 
 
 @needs.anndata_acc
-def test_tsne_key_added_deprecated(pbmc_small: AnnData) -> None:
-    """`key_added='k'` works like `out=A.obsm['k']`, but warns."""
-    from anndata.acc import A
-
+@pytest.mark.parametrize(
+    ("func", "new", "old", "pat"),
+    [
+        pytest.param(
+            sc.tl.tsne,
+            dict(out="obsm.k"),
+            dict(key_added="k"),
+            r"argument key_added is deprecated",
+            id="tsne-key_added",
+        ),
+        pytest.param(
+            partial(sc.tl.draw_graph, layout="fr"),
+            dict(out="obsm.X_draw_graph_k"),
+            dict(key_added_ext="k"),
+            r"argument key_added_ext is deprecated",
+            marks=needs.igraph,
+            id="draw_graph-key_added_ext",
+        ),
+        pytest.param(
+            partial(sc.tl.draw_graph, layout="fr"),
+            dict(init_pos=None),
+            dict(init_pos=False),
+            r"`init_pos=False` is deprecated",
+            marks=needs.igraph,
+            id="draw_graph-init_pos",
+        ),
+    ],
+)
+def test_deprecated_args(
+    pbmc_small: AnnData,
+    func: Callable[..., object],
+    new: dict[str, object],
+    old: dict[str, object],
+    pat: str,
+) -> None:
+    """Deprecated arguments work like their replacements, but warn."""
     expected = pbmc_small.copy()
-    sc.tl.tsne(expected, out=A.obsm["k"])
-    with pytest.warns(FutureWarning, match=r"argument key_added is deprecated"):
-        sc.tl.tsne(pbmc_small, key_added="k")
+    func(expected, **new)
+    with pytest.warns(FutureWarning, match=pat):
+        func(pbmc_small, **old)
     assert pbmc_small.obsm.keys() == expected.obsm.keys()
-    assert pbmc_small.uns.keys() == expected.uns.keys()

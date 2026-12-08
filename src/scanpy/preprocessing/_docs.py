@@ -23,8 +23,18 @@ doc_mask_var = doc_mask(
 
 doc_obs_qc_args = """\
 qc_vars
-    Keys for boolean columns of `.var` which identify variables you could
-    want to control for (e.g. "ERCC" or "mito").
+    Boolean `.var`-aligned vectors which identify variables you could
+    want to control for (e.g. ERCC spike-ins or mitochondrial genes), one of
+
+    - references into one source, e.g. `[A.var['mito'], A.var['ercc']]`,
+      named by their column (here `mito` and `ercc`);
+    - a mapping from names to references, e.g. `{{'mito': A.varm['masks'][:, 0]}}`;
+    - a whole `.varm` array, e.g. `A.varm['masks']`, named by its columns.
+
+    If :attr:`scanpy.settings.preset` is :attr:`~scanpy.Preset.ScanpyV2Preview`,
+    :class:`str`\\ s are :meth:`anndata.acc.AdAcc.resolve`\\ d (e.g. `'var.mito'`),
+    otherwise they are column names of `.var` (e.g. `'mito'`).
+    Strings in a mapping are always resolved.
 percent_top
     List of ranks (where genes are ranked by expression) at which the cumulative
     proportion of expression will be reported as a percentage. This can be used to

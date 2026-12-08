@@ -491,17 +491,7 @@ def _highly_variable_genes_single_batch(
         x = x[:, filt].copy()
 
     if flavor == "seurat":
-        x = x.copy()
-        if (base := adata.uns.get("log1p", {}).get("base")) is not None:
-            x *= np.log(base)
-        # use out if possible. only possible since we copy the data matrix
-        if isinstance(x, np.ndarray):
-            np.expm1(x, out=x)
-        elif isinstance(x, HasArrayNamespace):
-            xp = array_namespace(x)
-            x = xp.expm1(x)
-        else:
-            x = np.expm1(x)
+        x = _expm1(x, adata.uns.get("log1p", {}).get("base"))
 
     mean, var = materialize_as_ndarray(stats.mean_var(x, axis=0, correction=1))
     # now actually compute the dispersion
@@ -545,6 +535,38 @@ def _highly_variable_genes_single_batch(
         df = pd.concat([df, missing_hvg]).iloc[order]
 
     return df
+
+
+def _expm1(
+    x: np.ndarray | CSBase | DaskArray | HasArrayNamespace, base: float | None
+) -> np.ndarray | CSBase | DaskArray | HasArrayNamespace:
+    """Undo `log1p` (with `base`) without modifying `x`.
+
+    A sparse result shares `indices` and `indptr` with `x`: don’t change its structure.
+    """
+    if isinstance(x, CSBase):
+        # a new object: scipy checks the index arrays, and `x`’s cached canonical flag may be stale
+        y = type(x)((x.data, x.indices, x.indptr), shape=x.shape)
+        if y.has_canonical_format:
+            # expm1(0) = 0, so only the stored values change
+            data = y.data
+            if base is not None:
+                # same rounding as `x *= np.log(base)`
+                data = np.multiply(
+                    data, np.log(base), out=np.empty_like(data), casting="same_kind"
+                )
+            y.data = np.expm1(data, out=None if base is None else data)
+            return y
+
+    x = x.copy()
+    if base is not None:
+        x *= np.log(base)
+    # use out if possible. only possible since we copy the data matrix
+    if isinstance(x, np.ndarray):
+        return np.expm1(x, out=x)
+    if isinstance(x, HasArrayNamespace):
+        return array_namespace(x).expm1(x)
+    return np.expm1(x)
 
 
 def _get_mean_bins(
