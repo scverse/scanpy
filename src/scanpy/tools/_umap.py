@@ -20,7 +20,7 @@ from .._utils.random import (
 from ..get._out import _out_key, deprecated_copy
 from ..get._types import MultiAcc
 from ..get._uns import _use_from_uns
-from ..get._use import _resolve_obs, _resolve_ref
+from ..get._use import _resolve_obs, _resolve_obsm
 from ..neighbors._common import _neighbors_view
 from ._docs import doc_use_neighbors
 from ._utils import _choose_representation_compat, get_init_pos_from_paga
@@ -145,9 +145,8 @@ def umap(  # noqa: PLR0913
         original UMAP. Options are:
 
         * An `.obsm` entry, e.g. `A.obsm['pca']`.
-          A :class:`str` is :meth:`~anndata.acc.AdAcc.resolve`\ d
-          if :attr:`scanpy.settings.preset` is :attr:`~scanpy.Preset.ScanpyV2Preview`
-          (e.g. `'obsm.pca'`), otherwise it is a key of `.obsm`.
+          If :attr:`scanpy.settings.preset` is :attr:`~scanpy.Preset.ScanpyV1`,
+          a :class:`str` can also be a key of `.obsm`.
         * 'auto': 'spectral' if `compatibility_layout`, else 'recursive'
           (umap-learn’s choice).
         * 'paga': positions from :func:`~scanpy.pl.paga`.
@@ -343,20 +342,23 @@ def _init_coords(
     match init_pos:
         case str() if init_pos == "auto" and compatibility_layout:
             return "spectral"  # umap-learn <0.6 has no 'auto'
-        case str() if not v1 and "." in init_pos:  # method names have no dots
-            coords = adata[_resolve_ref(init_pos, vec=False)]
         case str() if v1 and init_pos in adata.obsm:
             coords = adata.obsm[init_pos]
-        case MultiAcc():
-            coords = adata[init_pos]
         case str() if init_pos == "paga":
             coords = get_init_pos_from_paga(adata, rng=rng, adjacency=conns)
-        # umap-learn’s `simplicial_set_embedding` doesn’t validate `init`
-        case str() if init_pos not in get_literal_vals(_InitPos):
-            msg = f"Unknown `init_pos` {init_pos!r}, expected one of {sorted(get_literal_vals(_InitPos))}, an array, or a reference."
-            raise ValueError(msg)
-        case str() | None:
+        case str() if init_pos in get_literal_vals(_InitPos):
             return init_pos  # let umap handle it
+        # umap-learn’s `simplicial_set_embedding` doesn’t validate `init`
+        case str():
+            expected = sorted(get_literal_vals(_InitPos))
+            msg = f"Unknown `init_pos` {init_pos!r}, expected one of {expected}, an array, or an accessor like `A.obsm['pca']`."
+            if v1:
+                msg += " Or a key of `.obsm`."
+            raise ValueError(msg)
+        case MultiAcc():
+            coords = adata[_resolve_obsm(init_pos)]
+        case None:
+            return None
         case _:
             coords = init_pos
     return check_array(coords, dtype=np.float32, accept_sparse=False)

@@ -16,6 +16,7 @@ from pandas.testing import assert_frame_equal, assert_index_equal
 
 import scanpy as sc
 from scanpy._compat import CSRBase
+from scanpy.preprocessing._highly_variable_genes import _expm1
 from testing.scanpy._helpers import _check_check_values_warnings
 from testing.scanpy._helpers.data import pbmc3k, pbmc68k_reduced
 from testing.scanpy._pytest.marks import needs
@@ -126,6 +127,7 @@ def test_no_inplace(adata, array_type, batch_key):
 @pytest.mark.parametrize("base", [None, 10])
 @pytest.mark.parametrize("flavor", ["seurat", "cell_ranger"])
 def test_keep_layer(base, flavor):
+    """The input stays as it is, and sparse input gives the same result as dense."""
     adata = pbmc3k()
     # cell_ranger flavor can raise error if many 0 genes
     sc.pp.filter_genes(adata, min_counts=1)
@@ -133,15 +135,17 @@ def test_keep_layer(base, flavor):
     sc.pp.log1p(adata, base=base)
     assert isinstance(adata.X, CSRBase)
     x_orig = adata.X.copy()
+    dense = adata.copy()
+    dense.X = dense.X.toarray()
+    kw = dict(flavor=flavor, out=True) | (
+        dict(n_top_genes=50) if flavor == "seurat" else {}
+    )
 
-    if flavor == "seurat":
-        sc.pp.highly_variable_genes(adata, n_top_genes=50, flavor=flavor)
-    elif flavor == "cell_ranger":
-        sc.pp.highly_variable_genes(adata, flavor=flavor)
-    else:
-        pytest.fail(f"Unknown {flavor=}")
+    result = sc.pp.highly_variable_genes(adata, **kw)
 
-    assert np.allclose(x_orig.toarray(), adata.X.toarray())
+    pd.testing.assert_frame_equal(result, sc.pp.highly_variable_genes(dense, **kw))
+    for attr in ("data", "indices", "indptr"):
+        np.testing.assert_array_equal(getattr(adata.X, attr), getattr(x_orig, attr))
 
 
 @pytest.mark.parametrize(
@@ -893,3 +897,22 @@ def test_hvg_batch(flavor: str) -> None:
     for batch in [A.obs["batch"], "obs.batch"]:
         res = sc.pp.highly_variable_genes(adata, batch=batch, **kw)
         pd.testing.assert_frame_equal(res, expected)
+
+
+@pytest.mark.parametrize(
+    ("data", "indices", "base"),
+    [
+        pytest.param([1.0, 2.0, 3.0], [1, 1, 0], 10, id="duplicates"),
+        pytest.param([1, 2, 3], [1, 2, 0], None, id="integers"),
+    ],
+)
+def test_expm1_sparse_edge_cases(data, indices, base: int | None) -> None:
+    """Duplicate entries behind a stale canonical flag are summed, integers work, and the input stays as it is."""
+    x = sps.random(2, 3, density=1.0, format="csr")
+    x.data = np.array(data)
+    x.indices = np.array(indices, dtype=x.indices.dtype)
+    x.indptr = np.array([0, 2, 3], dtype=x.indptr.dtype)
+    assert x.has_canonical_format  # cached before the arrays were replaced
+    expected = np.expm1(x.toarray() * (1 if base is None else np.log(base)))
+    np.testing.assert_allclose(_expm1(x, base).toarray(), expected)
+    np.testing.assert_array_equal(x.data, data)

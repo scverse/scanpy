@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -21,6 +22,9 @@ from scanpy.preprocessing._qc import (
 from testing.scanpy._helpers import as_sparse_dask_matrix, maybe_dask_process_context
 from testing.scanpy._pytest.marks import needs
 from testing.scanpy._pytest.params import ARRAY_TYPES, ARRAY_TYPES_MEM
+
+if TYPE_CHECKING:
+    from typing import Literal
 
 
 @pytest.fixture
@@ -275,14 +279,44 @@ def adata_mito() -> AnnData:
 
 
 @pytest.mark.parametrize("cls", ARRAY_TYPES_MEM)
-@pytest.mark.parametrize("qc_var_param", ["mito", ["mito"]], ids=["str", "list"])
+@pytest.mark.parametrize(
+    "qc_var_kind",
+    [
+        "str",
+        "list",
+        *(
+            pytest.param(k, marks=needs.anndata_acc)
+            for k in ["ref", "mapping", "multi"]
+        ),
+    ],
+)
 def test_qc_metrics_format(
-    cls, adata_mito: AnnData, qc_var_param: list[str] | str
+    cls,
+    adata_mito: AnnData,
+    qc_var_kind: Literal["str", "list", "ref", "mapping", "multi"],
 ) -> None:
+    """All forms of `qc_vars` name the metrics `mito`."""
+    adata_mito.varm["masks"] = adata_mito.var[["mito"]]
+    adata_mito.varm["arr"] = adata_mito.var[["mito"]].to_numpy()
+    if qc_var_kind in {"str", "list"}:
+        qc_var_param = "mito" if qc_var_kind == "str" else ["mito"]
+    else:
+        from anndata.acc import A
+
+        qc_var_param = dict(
+            ref=[A.var["mito"]],
+            mapping={"mito": A.varm["arr"][:, 0]},
+            multi=A.varm["masks"],
+        )[qc_var_kind]
+        with pytest.raises(ValueError, match=r"same source"):
+            sc.pp.calculate_qc_metrics(
+                adata_mito, qc_vars=[A.var["mito"], A.varm["arr"][:, 0]]
+            )
     var = adata_mito.var.copy()
     sc.pp.calculate_qc_metrics(adata_mito, qc_vars=qc_var_param, out=False)
-    adata = AnnData(X=cls(adata_mito.X), var=var)
+    adata = AnnData(X=cls(adata_mito.X), var=var, varm=adata_mito.varm)
     sc.pp.calculate_qc_metrics(adata, qc_vars=qc_var_param, out=False)
+    assert "pct_counts_mito" in adata.obs  # named after the column
     assert np.allclose(adata.obs, adata_mito.obs)
     for col in adata.var:  # np.allclose doesn't like mix of types
         assert np.allclose(adata.var[col], adata_mito.var[col])

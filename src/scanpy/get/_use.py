@@ -328,6 +328,34 @@ def _ref_arg(
     return _resolve_strs(ref)
 
 
+def _ref_names(refs: Collection[AdRef] | Collection[str]) -> list[str]:
+    """Name `refs` into a single source by their index into it.
+
+    E.g. `[A.var['a'], A.var['b']]` → `['a', 'b']`, `[A.X[:, 'g']]` → `['g']`.
+    Names of refs into different sources could clash
+    (`A.varm['x'][:, 0]` and `A.varm['y'][:, 0]`), so those raise.
+    Strings (legacy column names) are their own names.
+    """
+    if not _collection_of(refs, AdRef):
+        return list(refs)
+    if len(sources := {r.acc for r in refs}) > 1:
+        msg = (
+            "References must all point into the same source "
+            f"(e.g. all `A.obs[...]`), got {', '.join(map(repr, sources))}."
+        )
+        raise ValueError(msg)
+    names = [
+        next(i for i in r.idx if not isinstance(i, slice))
+        if isinstance(r.idx, tuple)
+        else r.idx
+        for r in refs
+    ]
+    if None in names:
+        msg = f"Cannot name references to the index, got {list(refs)}."
+        raise ValueError(msg)
+    return [str(n) for n in names]
+
+
 def _ref_dim(
     ref: AdRef | str, *, dim: Literal["obs", "var"] | None
 ) -> Literal["obs", "var"]:
