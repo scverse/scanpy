@@ -5,7 +5,7 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/autofix.yml':
         - 'actions/checkout@v7.0.1'
-        - 'astral-sh/setup-uv@v10.4.0'
+        - 'astral-sh/setup-uv@v10.4.2'
         - 'autofix-ci/action@v1.3.4'
     '.github/workflows/benchmark.yml':
         - 'actions/cache@v6.1.0'
@@ -20,13 +20,13 @@ workflows:
     '.github/workflows/ci.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
-        - 'astral-sh/setup-uv@v10.4.0'
+        - 'astral-sh/setup-uv@v10.4.2'
         - 'codecov/codecov-action@v7.1.1'
         - 're-actors/alls-green@v1.3.0'
     '.github/workflows/publish.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-python@v7.1.0'
-        - 'astral-sh/setup-uv@v10.4.0'
+        - 'astral-sh/setup-uv@v10.4.2'
         - 'pypa/gh-action-pypi-publish@v1.14.3'
 dependencies:
     'actions/cache@v6.1.0':
@@ -64,9 +64,9 @@ dependencies:
         commit: 'sha1-66e72920af32222769c386d81f89656ebcb6d6d5'
         owner_id: 4038316
         repo_id: 220418983
-    'astral-sh/setup-uv@v10.4.0':
-        ref: 'v10.4.0'
-        commit: 'sha1-1db35dd8eee11c5894872e0b383ae6c406cf738d'
+    'astral-sh/setup-uv@v10.4.2':
+        ref: 'v10.4.2'
+        commit: 'sha1-36300bab3f61b84e19f32b6bd26b7897f3c7e951'
         owner_id: 115962839
         repo_id: 846733598
     'autofix-ci/action@v1.3.4':

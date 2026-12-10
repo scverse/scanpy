@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.x"
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: false
       - run: uvx --from build pyproject-build --sdist --wheel .
