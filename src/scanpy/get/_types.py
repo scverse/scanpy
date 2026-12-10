@@ -25,6 +25,14 @@ else:
     LayerAcc = type("LayerAcc", (), dict(__module__="anndata.acc"))
     MultiAcc = type("MultiAcc", (), dict(__module__="anndata.acc"))
 
+if TYPE_CHECKING:
+    from anndata.acc import ItemAcc
+else:
+    try:  # anndata ≥0.14
+        from anndata.acc import ItemAcc
+    except ImportError:
+        ItemAcc = type("ItemAcc", (), dict(__module__="anndata.acc"))
+
 
 type VecRef = AdRef[Idx2D | int, AnnData] | str
 """A reference to a 1D array, e.g. `A.obs['x']` or `'obs.x'`."""

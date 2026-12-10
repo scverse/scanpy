@@ -14,17 +14,41 @@ key = "test"
 
 
 @pytest.mark.parametrize("groupby", ["bulk_labels", ["bulk_labels", "phase"]])
-@pytest.mark.parametrize("key_added", [None, "custom"])
-def test_dendrogram_key_added(groupby, key_added):
+@pytest.mark.parametrize(
+    ("kw", "path"),
+    [
+        pytest.param({}, None, id="default"),
+        pytest.param(dict(key_added="custom"), ("custom",), id="key_added"),
+        pytest.param(
+            dict(out="uns.custom"), ("custom",), marks=needs.anndata_uns_acc, id="str"
+        ),
+        pytest.param(
+            dict(out=lambda acc: acc.uns["nested"]["custom"]),
+            ("nested", "custom"),
+            marks=needs.anndata_uns_acc,
+            id="nested",
+        ),
+    ],
+)
+def test_dendrogram_out(groupby, kw: dict, path: tuple[str, ...] | None) -> None:
     adata = pbmc68k_reduced()
-    sc.tl.dendrogram(adata, groupby=groupby, key_added=key_added)
-    if key_added is not None:
-        key = key_added
-    elif isinstance(groupby, list):
-        key = f"dendrogram_{'_'.join(groupby)}"
+    if callable(out := kw.get("out")):
+        from anndata.acc import A
+
+        adata.uns["nested"] = {}
+        kw = dict(out=out(A))
+    if "key_added" in kw:
+        with pytest.warns(FutureWarning, match=r"argument key_added is deprecated"):
+            sc.tl.dendrogram(adata, groupby=groupby, **kw)
     else:
-        key = f"dendrogram_{groupby}"
-    assert key in adata.uns
+        sc.tl.dendrogram(adata, groupby=groupby, **kw)
+    if path is None:
+        groupby = groupby if isinstance(groupby, list) else [groupby]
+        path = (f"dendrogram_{'_'.join(groupby)}",)
+    item = adata.uns
+    for k in path:
+        item = item[k]
+    assert "dendrogram_info" in item
 
 
 def test_dendrogram_out_true():

@@ -17,9 +17,10 @@ from ._out import _dest
 from ._types import AdRef, ArrAcc, GraphAcc, LayerAcc, MultiAcc, _collection_of
 
 if TYPE_CHECKING:
-    from typing import Any, Literal, Unpack
+    from typing import Literal, Unpack
 
-    from anndata.acc import Idx2D
+    from anndata.acc import Array, Idx2D
+    from anndata.typing import AlignedArray
 
     from .._compat import CSBase, DaskArray
     from ._types import RefAcc, RepAcc, _Rep
@@ -31,7 +32,7 @@ def _get_arr(
     use: Collection[ArrAcc | str],
     *,
     dim: Literal["obs", "var"] | None = None,
-) -> list[Any]: ...
+) -> list[AlignedArray | pd.DataFrame]: ...
 
 
 @overload
@@ -41,7 +42,7 @@ def _get_arr(
     *,
     dim: Literal["obs", "var"] | None = None,
     **choices: Unpack[_Rep],
-) -> Any: ...
+) -> AlignedArray | pd.DataFrame: ...
 
 
 def _get_arr(
@@ -50,7 +51,7 @@ def _get_arr(
     *,
     dim: Literal["obs", "var"] | None = None,
     **choices: Unpack[_Rep],
-) -> Any:
+) -> AlignedArray | pd.DataFrame | list[AlignedArray | pd.DataFrame]:
     """Get a 2D array aligned with `dim`, via an `anndata.acc` accessor or old-style choices."""
     if _collection_of(use, (GraphAcc, LayerAcc, MultiAcc, str)):
         return [_get_arr(adata, u, dim=dim, **choices) for u in use]
@@ -87,7 +88,7 @@ def _get_arr_legacy(
     *,
     dim: Literal["obs", "var"] | None = None,
     **choices: Unpack[_Rep],
-) -> Any:
+) -> AlignedArray | pd.DataFrame:
     """Get a 2D array aligned with `dim` via old-style choices (`layer`, `use_raw`, …)."""
     # https://github.com/scverse/scanpy/issues/1546
     if not isinstance(use_raw := choices.get("use_raw", False), bool):
@@ -383,11 +384,13 @@ def _refs_dim(
     return next(iter(dims))
 
 
-def _fetch_vec(adata: AnnData, ref: AdRef | str, *, dim: Literal["obs", "var"]) -> Any:
+def _fetch_vec(
+    adata: AnnData, ref: AdRef | str, *, dim: Literal["obs", "var"]
+) -> Array:
     """Retrieve the 1D array a single, already dim-resolved `ref` points to."""
     ref = _resolve_ref(ref)
     if isinstance(ref, str):
-        return getattr(adata, dim)[ref]
+        return getattr(adata, dim)[ref].array
     return adata[ref]
 
 
@@ -413,7 +416,7 @@ def _get_vec(
     *,
     dim: Literal["obs", "var"] | None = None,
     compat: bool = False,
-) -> list[Any]: ...
+) -> list[Array]: ...
 
 
 @overload
@@ -423,7 +426,7 @@ def _get_vec(
     *,
     dim: Literal["obs", "var"] | None = None,
     compat: bool = False,
-) -> Any: ...
+) -> Array: ...
 
 
 def _get_vec(
@@ -432,7 +435,7 @@ def _get_vec(
     *,
     dim: Literal["obs", "var"] | None = None,
     compat: bool = False,
-) -> Any:
+) -> Array | list[Array]:
     """Get the 1D array(s) one or more `ref`erences point to.
 
     Strings are `anndata.acc` specs, except with `compat`,

@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any, Literal, Unpack
 
-    from ._types import ArrAcc, VecRef, _SetRep
+    from ._types import ArrAcc, ItemAcc, VecRef, _SetRep
 
 
 def _set_arr(
@@ -110,11 +110,7 @@ def _dest(acc: ArrAcc | VecRef) -> _SetRep:
 
 
 type OutKind = Literal["layer", "obsm", "varm", "obsp", "varp", "obs", "var", "uns"]
-"""Kind of place an output can be written to; `'layer'` includes `.X`.
-
-There are no `.uns` accessors yet (https://github.com/scverse/anndata/issues/2657),
-so outputs of kind `'uns'` can only be named by `out=False` or the function’s `key_added`.
-"""
+"""Kind of place an output can be written to; `'layer'` includes `.X`."""
 
 
 def _dest_kind(dest: _SetRep) -> OutKind:
@@ -198,13 +194,68 @@ def _out_key[D: str | Default | None](
         case False:
             return default
     if kind == "uns":
-        msg = f"`.uns` accessors aren’t supported yet, `out` must be a `bool`, was {out!r}"
+        msg = f"`out` must be a `bool`, was {out!r}"
         raise TypeError(msg)
     dest = _dest(out)
     if _dest_kind(dest) != kind or (key := _dest_key(dest)) is None:
         msg = f"`out` must point to `.{kind}`, was {out!r}"
         raise TypeError(msg)
     return key
+
+
+def _out_uns(
+    out: ItemAcc | str | bool,  # noqa: FBT001
+    key_added: str | None,
+    *,
+    default: str,
+) -> ItemAcc | str | Literal[True]:
+    """Translate the `out` of a function whose one output goes to `.uns` into an accessor.
+
+    Like `_out_key`, but returns an accessor like `A.uns['k']` (read/write it via `_get_uns`/`_set_uns`),
+    so nested items like `A.uns['a']['b']` work too.
+    Without `anndata.acc.ItemAcc` (anndata <0.14), returns a plain `.uns` key instead.
+    """
+    try:
+        from anndata.acc import A, ItemAcc  # anndata ≥0.14
+    except ImportError:
+        if key_added is not None and out is not True:
+            _check_legacy(out, "key_added")
+            return key_added
+        match out:
+            case True | False:
+                return True if out else default
+        msg = f"`out={out!r}` needs anndata ≥0.14"
+        raise ImportError(msg) from None
+
+    if key_added is not None and out is not True:
+        _check_legacy(out, "key_added")
+        return A.uns[key_added]
+    match out:
+        case True:
+            return True
+        case False:
+            return A.uns[default]
+        case str():
+            out = A.resolve(out)
+    if not isinstance(out, ItemAcc):
+        msg = f"`out` must point to `.uns`, e.g. `A.uns['k']`, was {out!r}"
+        raise TypeError(msg)
+    return out
+
+
+def _get_uns(adata: AnnData, dest: ItemAcc | str) -> Any | None:
+    """Get the item `_out_uns` points to, or `None` if it doesn’t exist."""
+    if isinstance(dest, str):  # anndata <0.14
+        return adata.uns.get(dest)
+    return adata[dest] if dest.isin(adata) else None
+
+
+def _set_uns(adata: AnnData, dest: ItemAcc | str, value: object) -> None:
+    """Set the item `_out_uns` points to."""
+    if isinstance(dest, str):  # anndata <0.14
+        adata.uns[dest] = value
+    else:
+        adata[dest] = value
 
 
 def _out_dests[D: tuple, K: tuple](

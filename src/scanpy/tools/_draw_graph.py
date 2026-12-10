@@ -26,6 +26,7 @@ from .._utils.random import (
     _set_igraph_rng,
 )
 from ..get._out import _out_key, deprecated_copy
+from ..get._types import ItemAcc
 from ..get._use import _resolve_obsm
 from ..neighbors._common import _use_graph
 from ._docs import doc_use_neighbors
@@ -73,7 +74,7 @@ def draw_graph(  # noqa: PLR0913
     adata: AnnData,
     layout: _Layout = "fa",
     *,
-    init_pos: MultiAcc | str | bool | None = None,
+    init_pos: MultiAcc | ItemAcc | str | bool | None = None,
     root: int | None = None,
     rng: SeedLike | RNGLike | None = None,
     n_jobs: int | None = None,
@@ -124,7 +125,9 @@ def draw_graph(  # noqa: PLR0913
 
         Applies to layouts with random initialization like `'fr'`.
     init_pos
-        `'paga'`, `None`, or a 2d `.obsm` entry, e.g. `A.obsm['umap']`.
+        `'paga'`, `None`, a 2d `.obsm` entry, e.g. `A.obsm['umap']`,
+        or a `.uns` item holding a :func:`~scanpy.tl.paga` result (see its `out`),
+        e.g. `A.uns['paga_leiden']`, which works like `'paga'`.
         If :attr:`scanpy.settings.preset` is :attr:`~scanpy.Preset.ScanpyV1`,
         it can also be a key of `.obsm`.
         Use precomputed coordinates for initialization.
@@ -217,7 +220,7 @@ def draw_graph(  # noqa: PLR0913
 def _init_coords(
     adata: AnnData,
     *,
-    init_pos: MultiAcc | str | bool | None,
+    init_pos: MultiAcc | ItemAcc | str | bool | None,
     adjacency: CSBase,
     rng: np.random.Generator,
 ) -> NDArray[np.floating]:
@@ -229,6 +232,10 @@ def _init_coords(
     if init_pos is None:
         _if_legacy_apply_global(rng)
         return rng.random((adjacency.shape[0], 2))
+    if isinstance(init_pos, ItemAcc):
+        return get_init_pos_from_paga(
+            adata, adjacency=adjacency, rng=rng, paga=init_pos
+        )
     if not isinstance(init_pos, str):
         return cast("NDArray[np.floating]", adata[_resolve_obsm(init_pos)])
     v1 = settings.preset is Preset.ScanpyV1

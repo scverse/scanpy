@@ -18,7 +18,7 @@ from .._utils.random import (
     _LegacyRng,
 )
 from ..get._out import _out_key, deprecated_copy
-from ..get._types import MultiAcc
+from ..get._types import ItemAcc, MultiAcc
 from ..get._uns import _use_from_uns
 from ..get._use import _resolve_obs, _resolve_obsm
 from ..neighbors._common import _neighbors_view
@@ -78,7 +78,7 @@ def umap(  # noqa: PLR0913
     alpha: float = 1.0,
     gamma: float = 1.0,
     negative_sample_rate: int = 5,
-    init_pos: _InitPos | MultiAcc | str | np.ndarray | None = "auto",
+    init_pos: _InitPos | MultiAcc | ItemAcc | str | np.ndarray | None = "auto",
     rng: SeedLike | RNGLike | None = None,
     a: float | None = None,
     b: float | None = None,
@@ -150,6 +150,8 @@ def umap(  # noqa: PLR0913
         * 'auto': 'spectral' if `compatibility_layout`, else 'recursive'
           (umap-learn’s choice).
         * 'paga': positions from :func:`~scanpy.pl.paga`.
+        * A `.uns` item, e.g. `A.uns['paga_leiden']`: positions from the
+          :func:`~scanpy.tl.paga` result stored there (see its `out`), like 'paga'.
         * 'spectral': use a spectral embedding of the graph.
         * 'tswspectral': a cheaper approximation of 'spectral'.
         * 'random': assign initial embedding positions at random.
@@ -331,7 +333,7 @@ def _densmap_kwds(
 
 def _init_coords(
     adata: AnnData,
-    init_pos: _InitPos | MultiAcc | str | np.ndarray | None,
+    init_pos: _InitPos | MultiAcc | ItemAcc | str | np.ndarray | None,
     *,
     rng: np.random.Generator,
     conns: CSBase,
@@ -357,6 +359,10 @@ def _init_coords(
             raise ValueError(msg)
         case MultiAcc():
             coords = adata[_resolve_obsm(init_pos)]
+        case ItemAcc():
+            coords = get_init_pos_from_paga(
+                adata, rng=rng, adjacency=conns, paga=init_pos
+            )
         case None:
             return None
         case _:
