@@ -13,13 +13,13 @@ from scverse_misc import deprecated_arg
 
 from .._docs import DEPR_COPY
 from .._settings import Default
-from ._types import AdRef, GraphAcc, ItemAcc, LayerAcc, MultiAcc, RefAcc
+from ._types import AdRef, GraphAcc, LayerAcc, MultiAcc, RefAcc
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any, Literal, Unpack
 
-    from ._types import ArrAcc, VecRef, _SetRep
+    from ._types import ArrAcc, ItemAcc, VecRef, _SetRep
 
 
 def _set_arr(
@@ -208,13 +208,24 @@ def _out_uns(
     key_added: str | None,
     *,
     default: str,
-) -> ItemAcc | Literal[True]:
+) -> ItemAcc | str | Literal[True]:
     """Translate the `out` of a function whose one output goes to `.uns` into an accessor.
 
-    Like `_out_key`, but returns an accessor like `A.uns['k']` (read/write it via `adata[acc]`),
+    Like `_out_key`, but returns an accessor like `A.uns['k']` (read/write it via `_get_uns`/`_set_uns`),
     so nested items like `A.uns['a']['b']` work too.
+    Without `anndata.acc.ItemAcc` (anndata <0.14), returns a plain `.uns` key instead.
     """
-    from anndata.acc import A
+    try:
+        from anndata.acc import A, ItemAcc  # anndata ≥0.14
+    except ImportError:
+        if key_added is not None and out is not True:
+            _check_legacy(out, "key_added")
+            return key_added
+        match out:
+            case True | False:
+                return True if out else default
+        msg = f"`out={out!r}` needs anndata ≥0.14"
+        raise ImportError(msg) from None
 
     if key_added is not None and out is not True:
         _check_legacy(out, "key_added")
@@ -230,6 +241,21 @@ def _out_uns(
         msg = f"`out` must point to `.uns`, e.g. `A.uns['k']`, was {out!r}"
         raise TypeError(msg)
     return out
+
+
+def _get_uns(adata: AnnData, dest: ItemAcc | str) -> Any | None:
+    """Get the item `_out_uns` points to, or `None` if it doesn’t exist."""
+    if isinstance(dest, str):  # anndata <0.14
+        return adata.uns.get(dest)
+    return adata[dest] if dest.isin(adata) else None
+
+
+def _set_uns(adata: AnnData, dest: ItemAcc | str, value: object) -> None:
+    """Set the item `_out_uns` points to."""
+    if isinstance(dest, str):  # anndata <0.14
+        adata.uns[dest] = value
+    else:
+        adata[dest] = value
 
 
 def _out_dests[D: tuple, K: tuple](

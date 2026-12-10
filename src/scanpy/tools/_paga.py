@@ -11,7 +11,7 @@ from .. import _utils
 from .. import logging as logg
 from .._docs import DEPR_NEIGHBORS_KEY, doc_out_key
 from .._utils import _doc_params, own_deprecations
-from ..get._out import _out_uns, deprecated_copy
+from ..get._out import _get_uns, _out_uns, _set_uns, deprecated_copy
 from ..get._use import _obs_col
 from ..neighbors import Neighbors
 from ..neighbors._common import _neighbors_view
@@ -169,9 +169,10 @@ def paga(
     start = logg.info("running PAGA")
     paga = PAGA(adata, groups, model=model, use=use, neighbors_key=neighbors_key)
     # connectivities and transitions are computed in separate calls, so merge them
-    if dest is not True and not dest.isin(adata):
-        adata[dest] = {}
-    res = {} if dest is True else adata[dest]
+    if dest is True:
+        res = {}
+    elif (res := _get_uns(adata, dest)) is None:
+        _set_uns(adata, dest, res := {})
     if not use_rna_velocity:
         paga.compute_connectivities()
         res["connectivities"] = paga.connectivities

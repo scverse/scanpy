@@ -17,7 +17,7 @@ from .._utils import (
     raise_not_implemented_error_if_backed_type,
 )
 from ..get import obs_df
-from ..get._out import _legacy_out, _out_uns
+from ..get._out import _legacy_out, _out_uns, _set_uns
 from ..get._types import AdRef
 from ..get._uns import _use_to_uns
 from ..get._use import _obs_col, _resolve_obs
@@ -226,5 +226,5 @@ def dendrogram(  # noqa: PLR0913
     if dest is True:
         return dat
     logg.info(f"Storing dendrogram info using `{dest!r}`")
-    adata[dest] = dat
+    _set_uns(adata, dest, dat)
     return None
