@@ -167,9 +167,9 @@ def _relabel_leiden(adata: AnnData, subtests: pytest.Subtests) -> None:
         max_idxs[marker_gene]: str(i) for i, marker_gene in enumerate(marker_genes)
     }
     adata.obs["leiden_old"] = adata.obs["leiden"].copy()
-    adata.rename_categories(
-        "leiden", [leiden_relabel[key] for key in sorted(leiden_relabel.keys())]
-    )
+    adata.obs["leiden"] = adata.obs["leiden"].cat.rename_categories([
+        leiden_relabel[key] for key in sorted(leiden_relabel.keys())
+    ])
     # ensure that the column can be sorted for consistent plotting since it is by default unordered
     adata.obs["leiden"] = adata.obs["leiden"].cat.reorder_categories(
         list(map(str, range(len(adata.obs["leiden"].cat.categories)))), ordered=True
@@ -223,7 +223,7 @@ def _annotate_clusters(
         *["CD4 T cells", "CD8 T cells", "B cells", "NK cells"],
         *["FCGR3A+ Monocytes", "CD14+ Monocytes", "Dendritic cells", "Megakaryocytes"],
     ]
-    adata.rename_categories("leiden", new_cluster_names)
+    adata.obs["leiden"] = adata.obs["leiden"].cat.rename_categories(new_cluster_names)
 
     with subtests.test("violin_2"):
         sc.pl.violin(
