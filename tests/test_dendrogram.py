@@ -125,3 +125,46 @@ def test_dendrogram_groupby_ref():
     adata = pbmc68k_reduced()
     sc.tl.dendrogram(adata, groupby=[A.obs["bulk_labels"], "phase"])
     assert "dendrogram_bulk_labels_phase" in adata.uns
+
+
+def test_dendrogram_unused_categories(caplog: pytest.LogCaptureFixture) -> None:
+    """Categories without observations go last instead of failing (#2418)."""
+    from scipy.cluster.hierarchy import is_valid_linkage
+
+    adata = pbmc68k_reduced()
+    used = adata.obs["bulk_labels"].cat.categories
+    sc.tl.dendrogram(adata, groupby="bulk_labels")
+    expected = adata.uns["dendrogram_bulk_labels"]
+
+    adata.obs["bulk_labels"] = adata.obs["bulk_labels"].cat.add_categories([
+        "empty1",
+        "empty2",
+    ])
+    caplog.clear()
+    dat = sc.tl.dendrogram(adata, groupby="bulk_labels", out=True)
+    assert "['empty1', 'empty2']" in caplog.text
+    assert "no observations" in caplog.text
+
+    n = len(used)
+    assert dat["categories_ordered"] == [
+        *expected["categories_ordered"],
+        "empty1",
+        "empty2",
+    ]
+    assert dat["categories_idx_ordered"] == [
+        *expected["categories_idx_ordered"],
+        n,
+        n + 1,
+    ]
+    assert is_valid_linkage(dat["linkage"])
+    # same tree over the used categories, with cluster ids shifted past the new leaves
+    z, z_exp = dat["linkage"][: n - 1], expected["linkage"]
+    np.testing.assert_array_equal(z[:, 2:], z_exp[:, 2:])
+    np.testing.assert_array_equal(
+        z[:, :2], np.where(z_exp[:, :2] < n, z_exp[:, :2], z_exp[:, :2] + 2)
+    )
+    corr = dat["correlation_matrix"]
+    assert corr.shape == (n + 2, n + 2)
+    np.testing.assert_allclose(corr[:n, :n], expected["correlation_matrix"])
+    assert np.isnan(corr[n:]).all()
+    assert np.isnan(corr[:, n:]).all()
