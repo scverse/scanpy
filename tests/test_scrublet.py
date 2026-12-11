@@ -333,3 +333,33 @@ def test_scrublet_batch() -> None:
     for batch in [A.obs["batch"], "obs.batch"]:
         res = sc.pp.scrublet(adata, batch=batch, **kw)
         np.testing.assert_allclose(res.doublet_score, expected.doublet_score)
+
+
+def test_scrublet_sparse_pca(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Implicitly centered sparse PCA matches dense z-scoring without densifying."""
+    from fast_array_utils.stats import mean_var
+    from sklearn.decomposition import PCA
+
+    from scanpy._utils.random import _legacy_random_state
+    from scanpy.preprocessing._scrublet import Scrublet, pipeline
+
+    rng = np.random.default_rng(42)
+    obs = sparse.csc_matrix(rng.poisson(0.3, (120, 60)).astype(np.float64))  # noqa: TID251
+    sim = sparse.csc_matrix(rng.poisson(0.6, (240, 60)).astype(np.float64))  # noqa: TID251
+    # Reference: the previous explicitly z-scored, dense PCA path.
+    means, variances = mean_var(obs, axis=0, correction=1)
+    x_obs, x_sim = ((x.toarray() - means) / np.sqrt(variances) for x in (obs, sim))
+    random_state = _legacy_random_state(np.random.default_rng(0))
+    pca = PCA(n_components=10, svd_solver="arpack", random_state=random_state)
+    pca.fit(x_obs)
+
+    scrub = Scrublet(obs)
+    scrub._counts_obs_norm, scrub._counts_sim_norm = obs, sim
+    monkeypatch.setattr(
+        type(obs), "toarray", lambda *_, **__: pytest.fail("PCA densified counts")
+    )
+    pipeline.normalize_variance(scrub)
+    pipeline.pca(scrub, 10, rng=np.random.default_rng(0))
+
+    assert_allclose(scrub.manifold_obs_, pca.transform(x_obs), atol=1e-10)
+    assert_allclose(scrub.manifold_sim_, pca.transform(x_sim), atol=1e-10)
