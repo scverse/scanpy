@@ -120,6 +120,52 @@ def test_combat_single_cell_batch():
         sc.pp.combat(adata, batch="batch")
 
 
+@pytest.mark.parametrize(
+    ("covariates", "match"),
+    [
+        pytest.param(["donor"], "confounded with batch", id="batch"),
+        pytest.param(["cond", "cond2"], "confounded with each other", id="covariates"),
+    ],
+)
+def test_confounded_covariates(covariates: list[str], match: str) -> None:
+    """Confounded covariates raise instead of producing a singular design matrix."""
+    rng = np.random.default_rng(0)
+    cond = rng.choice(["ctrl", "treated"], 40)
+    adata = AnnData(rng.normal(size=(40, 5)))
+    adata.obs = pd.DataFrame(
+        dict(
+            batch=np.repeat(["b0", "b1", "b2", "b3"], 10),
+            donor=np.repeat(["d0", "d1"], 20),
+            cond=cond,
+            cond2=cond,
+        ),
+        index=adata.obs_names,
+    ).astype("category")
+
+    with pytest.raises(ValueError, match=match):
+        sc.pp.combat(adata, "batch", covariates=covariates)
+
+
+def test_unused_covariate_category() -> None:
+    """Unused categories of a covariate don't change the result."""
+    rng = np.random.default_rng(0)
+    adata = AnnData(rng.normal(size=(40, 5)))
+    adata.obs = pd.DataFrame(
+        dict(
+            batch=np.repeat(["b0", "b1", "b2", "b3"], 10),
+            cond=rng.choice(["ctrl", "treated"], 40),
+        ),
+        index=adata.obs_names,
+    ).astype("category")
+    expected = sc.pp.combat(adata, "batch", covariates=["cond"], out=True)
+
+    adata.obs["cond"] = adata.obs["cond"].cat.add_categories("unused")
+
+    np.testing.assert_allclose(
+        sc.pp.combat(adata, "batch", covariates=["cond"], out=True), expected
+    )
+
+
 def test_silhouette():
     # this test checks wether combat can align data from several gaussians
     # it checks this by computing the silhouette coefficient in a pca embedding
