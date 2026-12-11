@@ -828,6 +828,176 @@ def test_filter_genes(array_type, arg: str) -> None:
     assert_allclose(adata_casted.X, adata.X, rtol=1e-5, atol=1e-5)
 
 
+def _batched_filter_genes_adata(array_type: Callable = asarray) -> AnnData:
+    x = np.array(
+        [
+            [5, 10, 2, 0, 1],
+            [5, 0, 2, 0, 1],
+            [5, 0, 0, 0, 1],
+            [5, 0, 4, 10, 1],
+            [5, 0, 0, 10, 1],
+            [5, 0, 0, 10, 0],
+        ],
+        dtype=np.float32,
+    )
+    return AnnData(
+        array_type(x),
+        obs={"batch": ["a", "a", "a", "b", "b", "b"]},
+        var=pd.DataFrame(index=[f"g{i}" for i in range(5)]),
+    )
+
+
+@needs.anndata_acc
+@pytest.mark.parametrize("array_type", ARRAY_TYPES)
+@pytest.mark.parametrize(
+    ("kw", "col", "expected_genes", "expected_totals"),
+    [
+        pytest.param(
+            {"min_counts": 4}, "n_counts", ["g0", "g2"], [30, 8], id="min_counts"
+        ),
+        pytest.param({"min_cells": 2}, "n_cells", ["g0", "g4"], [6, 5], id="min_cells"),
+        pytest.param(
+            {"max_counts": 10},
+            "n_counts",
+            ["g1", "g2", "g4"],
+            [10, 8, 5],
+            id="max_counts",
+        ),
+        pytest.param({"max_cells": 2}, "n_cells", ["g1", "g2"], [1, 3], id="max_cells"),
+    ],
+)
+def test_filter_genes_batch(
+    array_type: Callable,
+    kw: dict[str, int],
+    col: str,
+    expected_genes: list[str],
+    expected_totals: list[int],
+) -> None:
+    from anndata.acc import A
+
+    adata = _batched_filter_genes_adata(array_type)
+    expected_x = conv.to_dense(_batched_filter_genes_adata()[:, expected_genes].X)
+
+    sc.pp.filter_genes(adata, batch=A.obs["batch"], **kw)
+
+    assert adata.var_names.tolist() == expected_genes
+    np.testing.assert_allclose(adata.var[col].to_numpy(), expected_totals)
+    assert_allclose(conv.to_dense(adata.X, to_cpu_memory=True), expected_x)
+
+
+@needs.anndata_acc
+@pytest.mark.parametrize(
+    "batch",
+    [
+        pytest.param("obs.single", id="str"),
+        pytest.param("acc", id="acc"),
+    ],
+)
+def test_filter_genes_batch_single_batch(batch: str) -> None:
+    from anndata.acc import A
+
+    adata = _batched_filter_genes_adata()
+    adata.obs["single"] = "only"
+    expected = adata.copy()
+    sc.pp.filter_genes(expected, min_counts=10)
+    sc.pp.filter_genes(
+        adata,
+        min_counts=10,
+        batch=A.obs["single"] if batch == "acc" else batch,
+    )
+    assert_equal(adata, expected)
+
+
+@needs.anndata_acc
+def test_filter_genes_batch_unused_categories() -> None:
+    adata_cat = _batched_filter_genes_adata()
+    adata_cat.obs["batch"] = pd.Categorical(
+        adata_cat.obs["batch"], categories=["a", "b", "unused"]
+    )
+    adata_str = _batched_filter_genes_adata()
+    sc.pp.filter_genes(adata_cat, min_counts=4, batch="obs.batch")
+    sc.pp.filter_genes(adata_str, min_counts=4, batch="obs.batch")
+    assert adata_cat.var_names.tolist() == adata_str.var_names.tolist() == ["g0", "g2"]
+    np.testing.assert_allclose(adata_cat.var["n_counts"], adata_str.var["n_counts"])
+
+
+@needs.anndata_acc
+def test_filter_genes_batch_copy_and_out() -> None:
+    from anndata.acc import A
+
+    adata = _batched_filter_genes_adata()
+    orig = adata.copy()
+
+    copied = sc.pp.filter_genes(adata, min_counts=4, batch=A.obs["batch"], copy=True)
+    assert copied is not None
+    assert copied is not adata
+    assert_equal(adata, orig)
+    assert copied.var_names.tolist() == ["g0", "g2"]
+
+    mask, counts = sc.pp.filter_genes(adata, min_counts=4, batch="obs.batch", out=True)
+    assert_equal(adata, orig)
+    np.testing.assert_array_equal(mask, [True, False, True, False, False])
+    np.testing.assert_allclose(counts, [30, 10, 8, 30, 5])
+
+    with pytest.warns(FutureWarning, match=r"argument inplace is deprecated"):
+        mask_legacy, counts_legacy = sc.pp.filter_genes(
+            adata, min_counts=4, batch=A.obs["batch"], inplace=False
+        )
+    assert_equal(adata, orig)
+    np.testing.assert_array_equal(mask_legacy, mask)
+    np.testing.assert_allclose(counts_legacy, counts)
+
+    res = sc.pp.filter_genes(adata, min_counts=4, batch="obs.batch", copy=False)
+    assert res is None
+    assert_equal(adata, copied)
+
+
+@needs.anndata_acc
+def test_filter_genes_batch_views_and_empty() -> None:
+    adata = _batched_filter_genes_adata()
+    view = adata[:6, :]
+    filtered_view = sc.pp.filter_genes(view, min_counts=4, batch="obs.batch", copy=True)
+    assert filtered_view is not None
+    assert filtered_view.var_names.tolist() == ["g0", "g2"]
+    mask, counts = sc.pp.filter_genes(view, min_counts=4, batch="obs.batch", out=True)
+    np.testing.assert_array_equal(mask, [True, False, True, False, False])
+    np.testing.assert_allclose(counts, [30, 10, 8, 30, 5])
+
+    empty_obs = _batched_filter_genes_adata()[:0, :].copy()
+    sc.pp.filter_genes(empty_obs, min_counts=1, batch="obs.batch")
+    assert empty_obs.shape == (0, 0)
+
+    empty_var = _batched_filter_genes_adata()[:, :0].copy()
+    sc.pp.filter_genes(empty_var, min_counts=1, batch="obs.batch")
+    assert empty_var.shape == (6, 0)
+
+
+@needs.anndata_acc
+def test_filter_genes_batch_errors() -> None:
+    from anndata.acc import A
+
+    adata = _batched_filter_genes_adata()
+    adata.var["group"] = "v"
+
+    for ref in (A.obs["missing_batch"], "obs.missing_batch"):
+        with pytest.raises(KeyError, match="missing_batch"):
+            sc.pp.filter_genes(adata, min_counts=1, batch=ref)
+
+    for ref in (A.var["group"], "var.group"):
+        with pytest.raises(ValueError, match=r"does not match `obs`"):
+            sc.pp.filter_genes(adata, min_counts=1, batch=ref)
+
+    adata.obs["batch_na"] = pd.Categorical(["a", None, "a", "b", "b", "b"])
+    orig = adata.copy()
+    for ref in (A.obs["batch_na"], "obs.batch_na"):
+        with pytest.raises(ValueError, match=r"missing values"):
+            sc.pp.filter_genes(adata, min_counts=1, batch=ref)
+    assert_equal(adata, orig)
+
+    with pytest.raises(TypeError, match=r"only valid if an AnnData object is passed"):
+        sc.pp.filter_genes(adata.X, min_counts=1, batch="obs.batch")
+
+
 @pytest.mark.parametrize("array_type", ARRAY_TYPES)
 @pytest.mark.parametrize("arg", ["max_genes", "max_counts", "min_genes", "min_counts"])
 def test_filter_cells(array_type, arg: str) -> None:
