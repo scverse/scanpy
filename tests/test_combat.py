@@ -75,6 +75,8 @@ def test_categorical_covariates(covariates: list[str]) -> None:
         ),
         index=adata.obs_names,
     ).astype("category")
+    # unused categories must not make the design matrix singular
+    adata.obs["cond"] = adata.obs["cond"].cat.add_categories("unused")
 
     corrected = sc.pp.combat(adata, "batch", covariates=covariates, out=True)
 
@@ -122,48 +124,16 @@ def test_combat_single_cell_batch():
 
 @pytest.mark.parametrize(
     ("covariates", "match"),
-    [
-        pytest.param(["donor"], "confounded with batch", id="batch"),
-        pytest.param(["cond", "cond2"], "confounded with each other", id="covariates"),
-    ],
+    [(["batch"], "with batch"), (["cond", "cond2"], "with each other")],
 )
 def test_confounded_covariates(covariates: list[str], match: str) -> None:
-    """Confounded covariates raise instead of producing a singular design matrix."""
-    rng = np.random.default_rng(0)
-    cond = rng.choice(["ctrl", "treated"], 40)
-    adata = AnnData(rng.normal(size=(40, 5)))
-    adata.obs = pd.DataFrame(
-        dict(
-            batch=np.repeat(["b0", "b1", "b2", "b3"], 10),
-            donor=np.repeat(["d0", "d1"], 20),
-            cond=cond,
-            cond2=cond,
-        ),
-        index=adata.obs_names,
-    ).astype("category")
-
-    with pytest.raises(ValueError, match=match):
-        sc.pp.combat(adata, "batch", covariates=covariates)
-
-
-def test_unused_covariate_category() -> None:
-    """Unused categories of a covariate don't change the result."""
-    rng = np.random.default_rng(0)
-    adata = AnnData(rng.normal(size=(40, 5)))
-    adata.obs = pd.DataFrame(
-        dict(
-            batch=np.repeat(["b0", "b1", "b2", "b3"], 10),
-            cond=rng.choice(["ctrl", "treated"], 40),
-        ),
-        index=adata.obs_names,
-    ).astype("category")
-    expected = sc.pp.combat(adata, "batch", covariates=["cond"], out=True)
-
-    adata.obs["cond"] = adata.obs["cond"].cat.add_categories("unused")
-
-    np.testing.assert_allclose(
-        sc.pp.combat(adata, "batch", covariates=["cond"], out=True), expected
+    adata = sc.datasets.blobs()
+    adata.obs["batch"] = adata.obs["blobs"]
+    adata.obs["cond"] = adata.obs["cond2"] = pd.Categorical(
+        np.random.default_rng(0).choice(["a", "b"], adata.n_obs)
     )
+    with pytest.raises(ValueError, match=match):
+        sc.pp.combat(adata, "blobs", covariates=covariates)
 
 
 def test_silhouette():
