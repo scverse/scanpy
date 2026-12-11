@@ -210,3 +210,40 @@ def test_scale_sparse(*, mask, x, x_scaled, x_clipped, clip):
     adata = AnnData(sparse.csr_matrix(x).astype(np.float32))  # noqa: TID251
     sc.pp.scale(adata, mask=mask, zero_center=False, max_value=max_value)
     assert np.allclose(sparse.csr_matrix(adata.X).toarray(), expected)  # noqa: TID251
+
+
+@pytest.mark.parametrize("max_value", [None, 1.5], ids=["no_clip", "clip"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int64])
+@pytest.mark.parametrize(
+    "container",
+    [sparse.csr_matrix, sparse.csr_array],  # noqa: TID251
+    ids=["csr_matrix", "csr_array"],
+)
+def test_scale_csr_zero_center_matches_generic(container, dtype, max_value):
+    """The single-pass CSR path gives exactly the generic path’s result."""
+    from scanpy.preprocessing._scale import scale_array
+
+    rng = np.random.default_rng(0)
+    x_dense = rng.poisson(0.5, size=(50, 20)).astype(dtype)
+    x_dense[:, 0] = 0  # all-zero gene
+    x_dense[:, 1] = 3  # constant gene
+    x = container(x_dense)
+    # a non-canonical matrix takes the generic path
+    x_generic = x.copy()
+    x_generic.has_canonical_format = False
+
+    with pytest.warns(UserWarning, match="densifies"):
+        fast = scale_array(
+            x, zero_center=True, max_value=max_value, return_mean_std=True
+        )
+    with pytest.warns(UserWarning, match="densifies"):
+        generic = scale_array(
+            x_generic, zero_center=True, max_value=max_value, return_mean_std=True
+        )
+
+    for f, g in zip(fast, generic, strict=True):
+        assert type(f) is type(g)
+        assert f.dtype == g.dtype
+        np.testing.assert_array_equal(f, g)
+    assert x.has_canonical_format  # input left unmodified
+    np.testing.assert_array_equal(x.toarray(), x_dense)
