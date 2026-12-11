@@ -1,5 +1,11 @@
 # Agent guidelines for scanpy
 
+## Writing tests
+
+Before adding a new test function, look hard for an existing test to extend, merge with, or parametrize
+(grep `tests/` for the function, error message or feature, and check parametrized error tables).
+Only add a new test when nothing fits, and say which existing tests you considered and why none fits.
+
 ## Parameters that take `anndata.acc` references
 
 These rules apply to every parameter typed like `AdRef | str`, `MultiAcc | str` and so on (`use`, `out`, `groupby`, masks, …).
