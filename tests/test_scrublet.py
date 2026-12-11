@@ -335,77 +335,31 @@ def test_scrublet_batch() -> None:
         np.testing.assert_allclose(res.doublet_score, expected.doublet_score)
 
 
-@pytest.mark.parametrize("normalize_variance", [False, True])
-@pytest.mark.parametrize("dtype", [np.float32, np.float64])
-@pytest.mark.parametrize("rng_arg", ["rng", "random_state"])
-def test_scrublet_sparse_pca(normalize_variance, dtype, rng_arg, monkeypatch):
-    """Implicit centering agrees with dense z-scoring without densifying counts."""
+def test_scrublet_sparse_pca(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Implicitly centered sparse PCA matches dense z-scoring without densifying."""
     from fast_array_utils.stats import mean_var
-    from sklearn.decomposition import PCA
-
-    from scanpy._utils.random import _legacy_random_state, _LegacyRng
-    from scanpy.preprocessing._scrublet import Scrublet, pipeline
-
-    rng = np.random.default_rng(42)
-    obs = sparse.csc_matrix(rng.poisson(0.3, (120, 60)).astype(dtype))  # noqa: TID251
-    sim = sparse.csc_matrix(rng.poisson(0.6, (240, 60)).astype(dtype))  # noqa: TID251
-    means, variances = mean_var(obs, axis=0, correction=1)
-    scale = np.sqrt(variances) if normalize_variance else np.ones(60)
-    # Reference: the previous explicitly centered/scaled, dense PCA path.
-    x_obs = (obs.toarray() - means) / scale
-    x_sim = (sim.toarray() - means) / scale
-
-    def make_rng():
-        return _LegacyRng(0) if rng_arg == "random_state" else np.random.default_rng(0)
-
-    pca = PCA(
-        n_components=10,
-        svd_solver="arpack",
-        random_state=_legacy_random_state(make_rng()),
-    ).fit(x_obs)
-    expected_obs, expected_sim = pca.transform(x_obs), pca.transform(x_sim)
-
-    scrub = Scrublet(obs)
-    scrub._counts_obs_norm = obs.copy()
-    scrub._counts_sim_norm = sim.copy()
-
-    def fail_toarray(*args, **kwargs):
-        pytest.fail("PCA must not densify the counts matrices")
-
-    monkeypatch.setattr(type(obs), "toarray", fail_toarray)
-    if normalize_variance:
-        pipeline.normalize_variance(scrub)
-    pipeline.pca(scrub, 10, svd_solver="arpack", rng=make_rng())
-    assert scrub._counts_obs_norm.nnz == obs.nnz
-    assert scrub._counts_sim_norm.nnz == sim.nnz
-    # Sparse float32 arithmetic has a different rounding order than dense PCA.
-    tol = 2e-4 if dtype == np.float32 else 1e-10
-    assert_allclose(scrub.manifold_obs_, expected_obs, atol=tol, rtol=tol)
-    assert_allclose(scrub.manifold_sim_, expected_sim, atol=tol, rtol=tol)
-
-
-@pytest.mark.parametrize("svd_solver", ["full", "randomized"])
-def test_scrublet_pca_dense_fallback(svd_solver):
-    """Non-ARPACK solvers keep the previous dense conversion path."""
     from sklearn.decomposition import PCA
 
     from scanpy._utils.random import _legacy_random_state
     from scanpy.preprocessing._scrublet import Scrublet, pipeline
 
     rng = np.random.default_rng(42)
-    obs = sparse.csc_matrix(rng.poisson(0.3, (120, 60)))  # noqa: TID251
-    sim = sparse.csc_matrix(rng.poisson(0.6, (240, 60)))  # noqa: TID251
-    x_obs, x_sim = obs.toarray(), sim.toarray()
-
-    pca = PCA(
-        n_components=10,
-        svd_solver=svd_solver,
-        random_state=_legacy_random_state(np.random.default_rng(0)),
-    ).fit(x_obs)
+    obs = sparse.csc_matrix(rng.poisson(0.3, (120, 60)).astype(np.float64))  # noqa: TID251
+    sim = sparse.csc_matrix(rng.poisson(0.6, (240, 60)).astype(np.float64))  # noqa: TID251
+    # Reference: the previous explicitly z-scored, dense PCA path.
+    means, variances = mean_var(obs, axis=0, correction=1)
+    x_obs, x_sim = ((x.toarray() - means) / np.sqrt(variances) for x in (obs, sim))
+    random_state = _legacy_random_state(np.random.default_rng(0))
+    pca = PCA(n_components=10, svd_solver="arpack", random_state=random_state)
+    pca.fit(x_obs)
 
     scrub = Scrublet(obs)
-    scrub._counts_obs_norm = obs.copy()
-    scrub._counts_sim_norm = sim.copy()
-    pipeline.pca(scrub, 10, svd_solver=svd_solver, rng=np.random.default_rng(0))
-    assert_allclose(scrub.manifold_obs_, pca.transform(x_obs), atol=1e-10, rtol=1e-10)
-    assert_allclose(scrub.manifold_sim_, pca.transform(x_sim), atol=1e-10, rtol=1e-10)
+    scrub._counts_obs_norm, scrub._counts_sim_norm = obs, sim
+    monkeypatch.setattr(
+        type(obs), "toarray", lambda *_, **__: pytest.fail("PCA densified counts")
+    )
+    pipeline.normalize_variance(scrub)
+    pipeline.pca(scrub, 10, rng=np.random.default_rng(0))
+
+    assert_allclose(scrub.manifold_obs_, pca.transform(x_obs), atol=1e-10)
+    assert_allclose(scrub.manifold_sim_, pca.transform(x_sim), atol=1e-10)

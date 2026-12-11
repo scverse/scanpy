@@ -23,7 +23,7 @@ class ScrubletPca:
         self.scrub._counts_sim_norm = sim
 
     def time_pca(self, _):
-        pipeline.pca(self.scrub, 30, svd_solver="arpack", rng=np.random.default_rng(0))
+        pipeline.pca(self.scrub, 30, rng=np.random.default_rng(0))
 
     def peakmem_pca(self, _):
         self.time_pca(_)
