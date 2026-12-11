@@ -418,23 +418,14 @@ def _scale_csr_to_dense(
         background = clip_array(background, max_value=max_value, zero_center=True)
     out = np.empty(x.shape, dtype=np.float64)
     _scale_csr_to_dense_kernel(
-        x.indptr,
-        x.indices,
-        x.data,
-        mean=mean,
-        std=std,
-        background=background,
-        max_value=max_value,
-        out=out,
+        x, mean=mean, std=std, background=background, max_value=max_value, out=out
     )
     return out, mean, std
 
 
 @njit
 def _scale_csr_to_dense_kernel(
-    indptr: NDArray[np.integer],
-    indices: NDArray[np.integer],
-    data: NDArray[np.floating],
+    x: CSRBase,
     *,
     mean: NDArray[np.float64],
     std: NDArray[np.float64],
@@ -444,9 +435,9 @@ def _scale_csr_to_dense_kernel(
 ) -> None:
     for i in numba.prange(out.shape[0]):
         out[i, :] = background
-        for j in range(indptr[i], indptr[i + 1]):
-            col = indices[j]
-            val = (data[j] - mean[col]) / std[col]
+        for j in range(x.indptr[i], x.indptr[i + 1]):
+            col = x.indices[j]
+            val = (x.data[j] - mean[col]) / std[col]
             if max_value is not None:
                 if val > max_value:
                     val = max_value
