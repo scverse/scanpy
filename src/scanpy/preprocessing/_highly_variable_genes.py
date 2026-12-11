@@ -889,8 +889,6 @@ def highly_variable_genes(  # noqa: PLR0913
     Returns a :class:`pandas.DataFrame` with calculated metrics if `out=True`, else `None`.
     Otherwise sets the following fields:
 
-    `adata.uns['hvg']` : :class:`dict`
-        `{{'flavor': flavor}}`
     `adata.var['highly_variable']` : :class:`pandas.Series` (dtype `bool`)
         boolean indicator of highly-variable genes
     `adata.var['means']` : :class:`pandas.Series` (dtype `float`)
@@ -901,7 +899,7 @@ def highly_variable_genes(  # noqa: PLR0913
         For dispersion-based flavors, normalized dispersions per gene
     `adata.var['variances']` : :class:`pandas.Series` (dtype `float`)
         For `flavor='seurat_v3'`/`'seurat_v3_paper'`, variance per gene
-    `adata.var['variances_norm']`/`'seurat_v3_paper'` : :class:`pandas.Series` (dtype `float`)
+    `adata.var['variances_norm']` : :class:`pandas.Series` (dtype `float`)
         For `flavor='seurat_v3'`/`'seurat_v3_paper'`, normalized variance per gene, averaged in
         the case of multiple batches
     `adata.var['highly_variable_rank']` : :class:`pandas.Series` (dtype `float`)
