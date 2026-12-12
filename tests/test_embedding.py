@@ -203,6 +203,27 @@ def test_densmap_out_acc(pbmc_small: AnnData) -> None:
     assert "dens_lambda" in pbmc_small.uns["custom"]["params"]
 
 
+def test_densmap_has_a_distance_for_every_edge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The distances given to densMAP are symmetric and cover the graph, as in umap-learn’s `UMAP`."""
+    import umap.umap_
+
+    pbmc = pbmc68k_reduced()
+    embed = umap.umap_.simplicial_set_embedding
+    passed: dict[str, object] = {}
+
+    def spy(*args, densmap_kwds, **kwargs):
+        passed.update(densmap_kwds)
+        return embed(*args, densmap_kwds=densmap_kwds, **kwargs)
+
+    monkeypatch.setattr(umap.umap_, "simplicial_set_embedding", spy)
+    sc.tl.umap(pbmc, method="densmap", rng=0)
+
+    dists = passed["graph_dists"]
+    assert (dists != dists.T).nnz == 0
+    edges = pbmc.obsp["connectivities"].tocoo()
+    assert np.all(np.asarray(dists[edges.row, edges.col]) > 0)
+
+
 def test_umap_raises_for_unsupported_method():
     pbmc = pbmc68k_reduced()[:100].copy()
     with pytest.raises(ValueError, match=r"Unknown method 'method_does_not_exist'"):
