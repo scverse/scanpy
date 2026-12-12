@@ -25,6 +25,7 @@ from scanpy._utils import (
 from scanpy._utils.random import (
     _LegacyRng,
     _rng_kwds,
+    _RNGIgraph,
     ith_k_tuple,
     random_k_tuples,
     random_str,
@@ -264,6 +265,56 @@ def _mk_legacy_random(func: str, *, direct: bool, seed: int | None) -> np.ndarra
             return gen.choice(arr, size=(100, 100))
         case _:
             pytest.fail(f"Unknown {func=}")
+
+
+class _Win32RandomState(np.random.RandomState):
+    """Simulate Windows LLP64 32-bit C-long defaults."""
+
+    def tomaxint(self, size=None):
+        return int(super().randint(0, 2**32, dtype=np.uint32)) >> 1
+
+    def randint(self, low, high=None, size=None, dtype=int):
+        return super().randint(
+            low, high, size=size, dtype=np.int32 if dtype is int else dtype
+        )
+
+
+@pytest.mark.parametrize(
+    ("mk_rng", "expected_bits", "expected_int"),
+    [
+        pytest.param(
+            lambda: _LegacyRng(0), [1273124119, 3960530528], 2588848963, id="mt19937"
+        ),
+        pytest.param(
+            lambda: _LegacyRng(_Win32RandomState(0)),
+            [1273124119, 3960530528],
+            2588848963,
+            id="mt19937-win32",
+        ),
+        pytest.param(
+            lambda: _LegacyRng(np.random.RandomState(np.random.PCG64(0))),
+            [3974185263, 1097657232],
+            1322117304,
+            id="pcg64-legacy",
+        ),
+        pytest.param(
+            lambda: np.random.default_rng(0),
+            [3653403231, 2195314465],
+            1322117304,
+            id="pcg64-generator",
+        ),
+    ],
+)
+def test_rng_igraph(
+    mk_rng: Callable[[], np.random.Generator],
+    expected_bits: list[int],
+    expected_int: int,
+) -> None:
+    ig_rng = _RNGIgraph(mk_rng())
+    assert [ig_rng.getrandbits(32) for _ in range(2)] == expected_bits
+    val = ig_rng.randint(0, 2**32 - 1)
+    assert type(val) is int
+    assert val == expected_int
 
 
 @pytest.mark.parametrize(

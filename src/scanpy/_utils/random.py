@@ -55,18 +55,24 @@ class _RNGIgraph:
         self._rng = np.random.default_rng(rng)
         # igraph calls `getrandbits` a lot, so bind the fastest source once.
         # (`random_raw` is ~10× faster than `.integers(…)`)
-        self._raw: Callable[[], int] = (
-            self._rng.state.tomaxint
-            if isinstance(self._rng, _LegacyRng)
-            else self._rng.bit_generator.random_raw
-        )
+        if isinstance(self._rng, _LegacyRng):
+            # Match 64-bit LP64 `RandomState.tomaxint()` (63 bits) on all platforms.
+            bg = self._rng.state._bit_generator
+            raw = bg.random_raw
+            self._raw: Callable[[], int] = (
+                (lambda: ((raw() << 32) | raw()) >> 1)
+                if isinstance(bg, np.random.MT19937)
+                else (lambda: raw() >> 1)
+            )
+        else:
+            self._raw = self._rng.bit_generator.random_raw
 
     def getrandbits(self, k: int) -> int:
         return self._raw() & ((1 << k) - 1)
 
-    def randint(self, a: int, b: int) -> np.int64:
+    def randint(self, a: int, b: int) -> int:
         """Can’t use `endpoint` here as _LegacyRng doesn’t support it."""
-        return self._rng.integers(a, b + 1)
+        return int(self._rng.integers(a, b + 1, dtype=np.int64))
 
     def __getattr__(self, attr: str):
         return getattr(self._rng, "normal" if attr == "gauss" else attr)
