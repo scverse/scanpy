@@ -559,9 +559,12 @@ def test_duplicate_var_names(
 
 
 @needs.skmisc
-def test_seurat_v3_warning():
+@pytest.mark.parametrize("sparse", [True, False], ids=["csr", "dense"])
+def test_seurat_v3_warning(*, sparse: bool):
     pbmc = pbmc3k()[:200].copy()
     sc.pp.log1p(pbmc)
+    if not sparse:
+        pbmc.X = pbmc.X.toarray()
     with pytest.warns(
         UserWarning,
         match="`flavor='seurat_v3'` expects raw count data, but non-integers were found.",
@@ -663,6 +666,11 @@ def test_seurat_v3_mean_vars_csr(dtype) -> None:
                 np.testing.assert_array_equal(batch_var, agg.layers["var"][b])
     finally:
         numba.set_num_threads(default_threads)
+
+    # a batch with a single cell takes the per-batch path
+    codes[0] = 3
+    df = pd.DataFrame(index=adata.var_names)
+    assert hvg._seurat_v3_mean_vars_csr(x, df, codes, 4) is None
 
 
 def test_batches() -> None:
