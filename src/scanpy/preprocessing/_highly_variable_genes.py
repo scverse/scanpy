@@ -12,6 +12,7 @@ import pandas as pd
 from anndata import AnnData
 from array_api_compat import array_namespace
 from fast_array_utils import stats
+from fast_array_utils.numba import njit
 from fast_array_utils.types import HasArrayNamespace
 from scverse_misc import Deprecation, deprecated_arg
 
@@ -202,41 +203,41 @@ def _highly_variable_genes_seurat_v3(
     data = _get_arr(adata, use, layer=layer)
     raise_if_dask_feature_axis_chunked(data)
 
-    if check_values and not check_nonnegative_integers(data):
-        msg = f"`{flavor=!r}` expects raw count data, but non-integers were found."
-        warn(msg, UserWarning)
+    # on CSR, the clipped-sum scan below also checks the values
+    check_later = check_values and isinstance(data, CSRBase)
+    if check_values and not check_later and not check_nonnegative_integers(data):
+        _warn_not_counts(flavor)
 
-    df["means"], df["variances"] = stats.mean_var(data, axis=0, correction=1)
-
-    batch_info = (
-        pd.Categorical(np.zeros(adata.shape[0], dtype=int))
-        if batch_key is None
-        else pd.Categorical(_get_vec(adata, batch_key, dim="obs", compat=True))
-    )
-    aggregated_mean_var = _seurat_v3_batch_mean_var(
-        adata, data, df, batch_info, aggregate_batches=batch_key is not None
-    )
-    batch_info = batch_info.to_numpy()
-    norm_gene_vars = []
-    for b in np.unique(batch_info):
-        mean, var = (
-            _dense_vec(
-                aggregated_mean_var[
-                    aggregated_mean_var.obs["__hvg_v3_batch_info__"] == b
-                ].layers[l]
-            )
-            for l in ["mean", "var"]
+    try:
+        batch_cat = (
+            pd.Categorical(np.zeros(adata.shape[0], dtype=int))
+            if batch_key is None
+            else pd.Categorical(_get_vec(adata, batch_key, dim="obs", compat=True))
         )
-        norm_gene_vars.append(
-            _seurat_v3_norm_gene_var(
-                data[batch_info == b], mean, var, span=span, loess=loess
-            )
+        batch_info = batch_cat.to_numpy()
+        batches, batch_codes = np.unique(batch_info, return_inverse=True)
+        mean_vars = _seurat_v3_mean_vars(
+            adata,
+            data,
+            df,
+            (batch_cat, batches, batch_codes),
+            aggregate_batches=batch_key is not None,
         )
-    if any(isinstance(e, DaskArray) for e in norm_gene_vars):
-        import dask.array as da
-
-        norm_gene_vars = da.compute(*norm_gene_vars)
-
+        norm_gene_vars, counts = _seurat_v3_norm_gene_vars(
+            data,
+            (batch_info, batches, batch_codes),
+            mean_vars,
+            span=span,
+            loess=loess,
+            check=check_later,
+        )
+    except Exception:
+        # warn before the error, as main does when the data aren’t counts
+        if check_later and not check_nonnegative_integers(data):
+            _warn_not_counts(flavor)
+        raise
+    if not counts:
+        _warn_not_counts(flavor)
     norm_gene_vars = [ngv.reshape(1, -1) for ngv in norm_gene_vars]
     norm_gene_vars = np.concatenate(norm_gene_vars, axis=0)
     num_batches_high_var, median_ranked = _seurat_v3_ranks(norm_gene_vars, n_top_genes)
@@ -277,6 +278,118 @@ def _highly_variable_genes_seurat_v3(
 
         return df
     return None
+
+
+def _seurat_v3_norm_gene_vars(
+    data: np.ndarray | CSBase | DaskArray,
+    batch: tuple[np.ndarray, np.ndarray, NDArray[np.integer]],
+    mean_vars: list[tuple[np.ndarray, np.ndarray]],
+    *,
+    span: float,
+    loess: _Loess,
+    check: bool,
+) -> tuple[list[np.ndarray], bool]:
+    """Compute the normalized gene variances per batch; with `check`, also check the values are counts.
+
+    `batch` is the batch of each cell, the sorted unique batches and each cell’s index into them.
+    """
+    batch_info, batches, batch_codes = batch
+    norm_gene_vars, counts = None, True
+    if isinstance(data, CSRBase):
+        norm_gene_vars, counts = _seurat_v3_norm_gene_vars_csr(
+            data, batch_codes, mean_vars, span=span, loess=loess
+        )
+    if norm_gene_vars is None:
+        counts = not check or check_nonnegative_integers(data)
+        norm_gene_vars = [
+            _seurat_v3_norm_gene_var(
+                data[batch_info == b], mean, var, span=span, loess=loess
+            )
+            for b, (mean, var) in zip(batches, mean_vars, strict=True)
+        ]
+    if any(isinstance(e, DaskArray) for e in norm_gene_vars):
+        import dask.array as da
+
+        norm_gene_vars = da.compute(*norm_gene_vars)
+    return norm_gene_vars, counts or not check
+
+
+def _warn_not_counts(flavor: str) -> None:
+    msg = f"`{flavor=!r}` expects raw count data, but non-integers were found."
+    warn(msg, UserWarning)
+
+
+def _seurat_v3_mean_vars(
+    adata: AnnData,
+    data: np.ndarray | CSBase | DaskArray,
+    df: pd.DataFrame,
+    batch: tuple[pd.Categorical, np.ndarray, NDArray[np.integer]],
+    *,
+    aggregate_batches: bool,
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Set the means and variances of all cells in `df`; return those of each batch.
+
+    `batch` is the batch of each cell, the sorted unique batches and each cell’s index into them.
+    """
+    batch_cat, batches, batch_codes = batch
+    if (
+        aggregate_batches
+        and isinstance(data, CSRBase)
+        and (batch_cat.codes >= 0).all()
+        and (mean_vars := _seurat_v3_mean_vars_csr(data, df, batch_codes, len(batches)))
+    ):
+        return mean_vars
+    df["means"], df["variances"] = stats.mean_var(data, axis=0, correction=1)
+    aggregated_mean_var = _seurat_v3_batch_mean_var(
+        adata, data, df, batch_cat, aggregate_batches=aggregate_batches
+    )
+    agg_batches = aggregated_mean_var.obs["__hvg_v3_batch_info__"].to_numpy()
+    return [
+        tuple(
+            _dense_vec(aggregated_mean_var.layers[l][agg_batches == b])
+            for l in ["mean", "var"]
+        )
+        for b in batches
+    ]
+
+
+def _seurat_v3_mean_vars_csr(
+    data: CSRBase,
+    df: pd.DataFrame,
+    batch_codes: NDArray[np.integer],
+    n_batches: int,
+) -> list[tuple[np.ndarray, np.ndarray]] | None:
+    """Like :func:`_seurat_v3_mean_vars` with batches, in one pass over `data`.
+
+    The means and variances of all cells are those of :func:`fast_array_utils.stats.mean_var`,
+    the ones per batch those of :func:`~scanpy.get.aggregate`, bit for bit.
+    Returns `None` if a batch has fewer than two cells
+    or the column indices of a row are not sorted.
+    """
+    n_obs = np.bincount(batch_codes, minlength=n_batches)
+    if (n_obs < 2).any():
+        return None
+    n_threads = numba.get_num_threads()
+    sums, squared_sums, mean, var, sorted_indices = _mean_var_by_batch_csr(
+        data.indptr,
+        data.indices,
+        data.data,
+        batch_codes,
+        n_obs,
+        n_cols=data.shape[1],
+        n_blocks=n_threads,
+        n_partials=n_threads,
+    )
+    if not sorted_indices:
+        return None
+    # as in `fast_array_utils.stats.mean_var(data, axis=0, correction=1)`
+    n = data.shape[0]
+    means, variances = _mean_var_from_partials(sums, squared_sums, n)
+    variances *= n / (n - 1)
+    df["means"], df["variances"] = means, variances
+    # as in `aggregate(..., func=["mean", "var"])`, with `dof=1`
+    var *= (n_obs / (n_obs - 1))[:, np.newaxis]
+    return list(zip(mean, var, strict=True))
 
 
 def _seurat_v3_batch_mean_var(
@@ -335,20 +448,256 @@ def _seurat_v3_norm_gene_var(
     loess: _Loess,
 ) -> np.ndarray | DaskArray:
     """Variance of the standardized and clipped counts of one batch, per gene."""
-    estimat_var = np.zeros(data_batch.shape[1], dtype=np.float64)
-    if (not_const := var > 0).any():
-        y = np.log10(var[not_const])
-        x = np.log10(mean[not_const])
-        model = loess(x, y, span=span, degree=2)
-        model.fit()
-        estimat_var[not_const] = model.outputs.fitted_values
-    reg_std = np.sqrt(10**estimat_var)
+    reg_std = _seurat_v3_reg_std(mean, var, span=span, loess=loess)
 
     # clip large values as in Seurat
     n_obs = data_batch.shape[0]
     clip_val = reg_std * np.sqrt(n_obs) + mean
     squared_batch_counts_sum, batch_counts_sum = clip_square_sum(data_batch, clip_val)
 
+    return _seurat_v3_norm_gene_var_from_sums(
+        n_obs, mean, reg_std, squared_batch_counts_sum, batch_counts_sum
+    )
+
+
+def _seurat_v3_norm_gene_vars_csr(
+    data: CSRBase,
+    batch_codes: NDArray[np.integer],
+    mean_vars: list[tuple[np.ndarray, np.ndarray]],
+    *,
+    span: float,
+    loess: _Loess,
+) -> tuple[list[np.ndarray] | None, bool]:
+    """Like :func:`_seurat_v3_norm_gene_var` for all batches, in one pass over `data`.
+
+    Also returns whether all values are non-negative integers, like
+    :func:`~scanpy._utils.check_nonnegative_integers`.
+    Returns `None` (and `False`) if the column indices of a row are not sorted.
+    """
+    # python ints, as `data_batch.shape[0]` in the per-batch path (same dtype promotion)
+    n_obs = np.bincount(batch_codes, minlength=len(mean_vars)).tolist()
+    reg_stds = [
+        _seurat_v3_reg_std(mean, var, span=span, loess=loess) for mean, var in mean_vars
+    ]
+    # clip large values as in Seurat
+    clip_val = np.stack([
+        reg_std * np.sqrt(n) + mean
+        for n, reg_std, (mean, _) in zip(n_obs, reg_stds, mean_vars, strict=True)
+    ])
+    squared_sums, sums, sorted_indices, counts = _sum_and_sum_squares_clipped_by_batch(
+        data.indptr,
+        data.indices,
+        data.data,
+        batch_codes,
+        clip_val,
+        n_blocks=numba.get_num_threads(),
+    )
+    if not sorted_indices:
+        return None, False
+    return [
+        _seurat_v3_norm_gene_var_from_sums(n, mean, reg_std, squared_sum, s)
+        for n, reg_std, (mean, _), squared_sum, s in zip(
+            n_obs, reg_stds, mean_vars, squared_sums, sums, strict=True
+        )
+    ], counts
+
+
+@njit
+def _sum_and_sum_squares_clipped_by_batch(
+    indptr: NDArray[np.integer],
+    indices: NDArray[np.integer],
+    data: NDArray[np.floating],
+    batch_codes: NDArray[np.integer],
+    clip_val: NDArray[np.float64],
+    *,
+    n_blocks: int,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], bool, bool]:
+    """Clipped sums per batch and gene, adding up each sum in row order.
+
+    Threads split the genes, so every sum adds the same values in the same order
+    as :func:`_sum_and_sum_squares_clipped` on that batch alone.
+    This needs sorted column indices in each row. The threads check that as they go:
+    each one’s entries must be ascending and start after the entry before them,
+    and together they must cover all entries. The third return value is `False` if not.
+    The fourth is whether all values are non-negative integers (sign bit unset,
+    finite, integral), valid only if the third is `True`.
+    """
+    n_batches, n_cols = clip_val.shape
+    squared_sums = np.zeros((n_batches, n_cols), dtype=np.float64)
+    sums = np.zeros((n_batches, n_cols), dtype=np.float64)
+    unsorted = np.zeros(n_blocks, dtype=np.bool)
+    non_counts = np.zeros(n_blocks, dtype=np.bool)
+    n_seen = np.zeros(n_blocks, dtype=np.int64)
+    for block in numba.prange(n_blocks):
+        start = block * n_cols // n_blocks
+        stop = (block + 1) * n_cols // n_blocks
+        seen = 0
+        for row in range(indptr.shape[0] - 1):
+            b = batch_codes[row]
+            lo, hi = indptr[row], indptr[row + 1]
+            first = lo
+            if start > 0:
+                first += np.searchsorted(indices[lo:hi], start)
+                if first > lo and indices[first - 1] >= start:
+                    unsorted[block] = True
+            prev = start
+            for i in range(first, hi):
+                col = indices[i]
+                if col >= stop:
+                    break
+                if col < prev:
+                    unsorted[block] = True
+                    break
+                prev = col
+                value = np.float64(data[i])
+                if (
+                    np.signbit(value)
+                    or not np.isfinite(value)
+                    or value != np.floor(value)
+                ):
+                    non_counts[block] = True
+                element = min(value, clip_val[b, col])
+                squared_sums[b, col] += element**2
+                sums[b, col] += element
+                seen += 1
+        n_seen[block] = seen
+    is_sorted = not unsorted.any() and n_seen.sum() == indptr[-1] - indptr[0]
+    return squared_sums, sums, is_sorted, not non_counts.any()
+
+
+@njit
+def _mean_var_by_batch_csr(
+    indptr: NDArray[np.integer],
+    indices: NDArray[np.integer],
+    data: NDArray[np.number],
+    batch_codes: NDArray[np.integer],
+    n_obs: NDArray[np.int64],
+    *,
+    n_cols: int,
+    n_blocks: int,
+    n_partials: int,
+) -> tuple[
+    NDArray[np.float64],
+    NDArray[np.float64],
+    NDArray[np.float64],
+    NDArray[np.float64],
+    bool,
+]:
+    """Sum up the means and variances of all cells and of each batch in one pass.
+
+    Threads split the genes and go through the rows in order.
+    For all cells, row `r` goes into partial sum `r % n_partials`,
+    as in `fast_array_utils`’ CSR kernel with `n_partials` threads.
+    For each batch, a Welford accumulator per gene takes the nonzeros in row order
+    and is then merged with the implicit zeros, as in :func:`scanpy.get._kernels.mean_var_csr`.
+    Needs sorted column indices, checked as in :func:`_sum_and_sum_squares_clipped_by_batch`;
+    the last return value is `False` if not.
+    """
+    n_rows = indptr.shape[0] - 1
+    n_batches = n_obs.shape[0]
+    sums = np.zeros((n_partials, n_cols))
+    squared_sums = np.zeros((n_partials, n_cols))
+    mean = np.zeros((n_batches, n_cols), dtype=np.float64)
+    var = np.zeros((n_batches, n_cols), dtype=np.float64)
+    unsorted = np.zeros(n_blocks, dtype=np.bool)
+    n_seen = np.zeros(n_blocks, dtype=np.int64)
+    for block in numba.prange(n_blocks):
+        start = block * n_cols // n_blocks
+        stop = (block + 1) * n_cols // n_blocks
+        n_nonzero = np.zeros((n_batches, stop - start), dtype=np.int64)
+        seen = 0
+        for row in range(n_rows):
+            b = batch_codes[row]
+            partial = row % n_partials
+            lo, hi = indptr[row], indptr[row + 1]
+            first = lo
+            if start > 0:
+                first += np.searchsorted(indices[lo:hi], start)
+                if first > lo and indices[first - 1] >= start:
+                    unsorted[block] = True
+            prev = start
+            for i in range(first, hi):
+                col = indices[i]
+                if col >= stop:
+                    break
+                if col < prev:
+                    unsorted[block] = True
+                    break
+                prev = col
+                raw = data[i]
+                sums[partial, col] += raw
+                squared_sums[partial, col] += raw * raw
+                value = np.float64(raw)
+                n = n_nonzero[b, col - start] + 1
+                n_nonzero[b, col - start] = n
+                m = mean[b, col]
+                delta = value - m
+                m += delta / n
+                mean[b, col] = m
+                var[b, col] += delta * (value - m)
+                seen += 1
+        n_seen[block] = seen
+        _merge_implicit_zeros(mean[:, start:stop], var[:, start:stop], n_nonzero, n_obs)
+    is_sorted = not unsorted.any() and n_seen.sum() == indptr[-1] - indptr[0]
+    return sums, squared_sums, mean, var, is_sorted
+
+
+@numba.njit(cache=True)  # noqa: TID251
+def _merge_implicit_zeros(
+    mean: NDArray[np.float64],
+    var: NDArray[np.float64],
+    n_nonzero: NDArray[np.int64],
+    n_obs: NDArray[np.int64],
+) -> None:
+    """Merge Welford accumulators of the nonzeros with the zeros, as in `mean_var_csr`."""
+    for b in range(mean.shape[0]):
+        n_o = n_obs[b]
+        for col in range(mean.shape[1]):
+            n_nz = n_nonzero[b, col]
+            k = n_o - n_nz
+            if k > 0 and n_nz > 0:
+                mean_a = mean[b, col]
+                mean[b, col] = mean_a * n_nz / n_o
+                var[b, col] += mean_a * mean_a * n_nz * k / n_o
+            var[b, col] /= n_o
+
+
+@njit
+def _mean_var_from_partials(
+    sums: NDArray[np.float64], squared_sums: NDArray[np.float64], n_rows: int
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Means and variances from partial sums, as in `fast_array_utils`’ CSR kernel."""
+    n_cols = sums.shape[1]
+    means = np.zeros(n_cols)
+    variances = np.zeros(n_cols)
+    for c in numba.prange(n_cols):
+        total = sums[:, c].sum()
+        means[c] = total / n_rows
+        variances[c] = squared_sums[:, c].sum() / n_rows - (total / n_rows) ** 2
+    return means, variances
+
+
+def _seurat_v3_reg_std(
+    mean: np.ndarray, var: np.ndarray, *, span: float, loess: _Loess
+) -> np.ndarray:
+    """Predict the standard deviation of each gene from its mean with a loess fit."""
+    estimat_var = np.zeros(mean.shape[0], dtype=np.float64)
+    if (not_const := var > 0).any():
+        y = np.log10(var[not_const])
+        x = np.log10(mean[not_const])
+        model = loess(x, y, span=span, degree=2)
+        model.fit()
+        estimat_var[not_const] = model.outputs.fitted_values
+    return np.sqrt(10**estimat_var)
+
+
+def _seurat_v3_norm_gene_var_from_sums(
+    n_obs: int,
+    mean: np.ndarray,
+    reg_std: np.ndarray,
+    squared_batch_counts_sum: np.ndarray,
+    batch_counts_sum: np.ndarray,
+) -> np.ndarray:
     return (1 / ((n_obs - 1) * np.square(reg_std))) * (
         (n_obs * np.square(mean))
         + squared_batch_counts_sum
@@ -360,8 +709,15 @@ def _seurat_v3_ranks(
     norm_gene_vars: np.ndarray, n_top_genes: int
 ) -> tuple[np.ndarray, np.ndarray]:
     """Per gene, the number of batches it is among the top genes in, and its median rank over those."""
-    # argsort twice gives ranks, small rank means most variable
-    ranked_norm_gene_vars = np.argsort(np.argsort(-norm_gene_vars, axis=1), axis=1)
+    # the inverse of the sorting permutation gives ranks, small rank means most variable
+    order = np.argsort(-norm_gene_vars, axis=1)
+    ranked_norm_gene_vars = np.empty_like(order)
+    np.put_along_axis(
+        ranked_norm_gene_vars,
+        order,
+        np.broadcast_to(np.arange(order.shape[1]), order.shape),
+        axis=1,
+    )
 
     # this is done in SelectIntegrationFeatures() in Seurat v3
     ranked_norm_gene_vars = ranked_norm_gene_vars.astype(np.float32)

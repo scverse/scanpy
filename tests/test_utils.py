@@ -189,6 +189,34 @@ def test_check_nonnegative_integers(
     assert received is expected
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(3.0, True, id="int"),
+        pytest.param(0.5, False, id="frac"),
+        pytest.param(-1.0, False, id="neg"),
+        pytest.param(-0.0, False, id="neg_zero"),
+        pytest.param(np.nan, False, id="nan"),
+        pytest.param(np.inf, False, id="inf"),
+        pytest.param(-np.inf, False, id="neg_inf"),
+    ],
+)
+@pytest.mark.parametrize("pos", [0, 499, 999])
+@pytest.mark.filterwarnings("ignore:the matrix subclass:PendingDeprecationWarning")
+def test_check_nonnegative_integers_special_values(
+    dtype: type[np.floating], value: float, expected, pos: int
+) -> None:
+    x = np.random.default_rng(0).poisson(2, size=1000).astype(dtype)
+    x[pos] = value
+    assert check_nonnegative_integers(x) is expected
+    assert check_nonnegative_integers(x.reshape(40, 25)[:, ::-1]) is expected
+    # subclasses take the numpy path, where `inf % 1` warns
+    with np.errstate(invalid="ignore"):
+        received = check_nonnegative_integers(np.asmatrix(x.reshape(40, 25)))
+    assert bool(received) is expected
+
+
 @needs.dask
 @pytest.mark.parametrize(
     ("func", "kwargs"),
