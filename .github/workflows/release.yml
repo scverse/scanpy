@@ -58,10 +58,11 @@ jobs:
 
   release:
     name: Create release
-    # squash commit of the PR created by the `notes` job
+    # squash commit of the PR created by the `notes` job, not of its backport to `main` (see backport.yml)
     if: >-
       github.event_name == 'push' &&
-      startsWith(github.event.head_commit.message, 'docs: generate ')
+      startsWith(github.event.head_commit.message, 'docs: generate ') &&
+      !contains(github.event.head_commit.message, '(backport #')
     runs-on: ubuntu-latest
     permissions:
       contents: write # to create the tag, release, and release branch
@@ -76,8 +77,11 @@ jobs:
           [[ "$MESSAGE" =~ ^docs:\ generate\ ([^ ]+)\ release\ notes ]] || { echo "Unexpected message: $MESSAGE"; exit 1; }
           version="${BASH_REMATCH[1]}"
           args=()
-          [[ "$version" =~ (a|b|rc)[0-9]+$ ]] && args+=(--prerelease)
-          gh release create "$version" --target="$GITHUB_SHA" --title="$version" --generate-notes "${args[@]}"
+          docs=stable
+          [[ "$version" =~ (a|b|rc)[0-9]+$ ]] && { args+=(--prerelease); docs=latest; }
+          # link the release notes in the docs, e.g. …/release-notes/#v1-13-1
+          notes="https://scanpy.scverse.org/en/$docs/release-notes/#v${version//./-}"
+          gh release create "$version" --target="$GITHUB_SHA" --title="$version" --notes="$notes" "${args[@]}"
           if [[ "$BRANCH" == main && "$version" =~ ^([0-9]+\.[0-9]+)\.0$ ]]; then
             gh api "repos/$GH_REPO/git/refs" -f ref="refs/heads/${BASH_REMATCH[1]}.x" -f sha="$GITHUB_SHA"
           fi
