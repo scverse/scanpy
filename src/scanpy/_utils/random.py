@@ -57,7 +57,15 @@ class _RNGIgraph:
         # (`random_raw` is ~10× faster than `.integers(…)`)
         if isinstance(self._rng, _LegacyRng):
             # Match 64-bit LP64 `RandomState.tomaxint()` (63 bits) on all platforms.
-            bg = self._rng.state._bit_generator
+            orig = self._rng.state
+            st = orig.get_state(legacy=False)
+            bg: BitGenerator = getattr(np.random, st["bit_generator"])()
+            shared = np.random.RandomState(bg)
+            shared.set_state(st)
+            self._rng = _LegacyRng(self._rng.arg, shared)
+            self._sync_state: (
+                tuple[np.random.RandomState, np.random.RandomState] | None
+            ) = (orig, shared)
             raw = bg.random_raw
             self._raw: Callable[[], int] = (
                 (lambda: ((raw() << 32) | raw()) >> 1)
@@ -65,14 +73,15 @@ class _RNGIgraph:
                 else (lambda: raw() >> 1)
             )
         else:
+            self._sync_state = None
             self._raw = self._rng.bit_generator.random_raw
 
     def getrandbits(self, k: int) -> int:
         return self._raw() & ((1 << k) - 1)
 
-    def randint(self, a: int, b: int) -> int:
+    def randint(self, a: int, b: int) -> np.int64:
         """Can’t use `endpoint` here as _LegacyRng doesn’t support it."""
-        return int(self._rng.integers(a, b + 1, dtype=np.int64))
+        return self._rng.integers(a, b + 1)
 
     def __getattr__(self, attr: str):
         return getattr(self._rng, "normal" if attr == "gauss" else attr)
@@ -92,6 +101,9 @@ def _set_igraph_rng(rng: SeedLike | RNGLike | None) -> Generator[None]:
         yield None
     finally:
         igraph.set_random_number_generator(random)
+        if ig_rng._sync_state is not None:
+            orig, shared = ig_rng._sync_state
+            orig.set_state(shared.get_state(legacy=False))
 
 
 ###################################
