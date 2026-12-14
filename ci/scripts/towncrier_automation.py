@@ -11,7 +11,6 @@ import subprocess
 from typing import TYPE_CHECKING
 
 from packaging.version import Version
-from vcs_versioning import PyProjectData, infer_version_string
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -29,6 +28,9 @@ def infer_version() -> str:
 
     Unlike the version hatch-vcs gives builds (e.g. `1.14.0.dev46+g…`), this is stable (e.g. `1.14.0`).
     """
+    # not at the top: pytest’s `--doctest-modules` imports this module in the test env, which lacks it
+    from vcs_versioning import PyProjectData, infer_version_string
+
     version = infer_version_string(
         "scanpy",
         PyProjectData.from_file(),
