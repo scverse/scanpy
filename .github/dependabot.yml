@@ -4,8 +4,6 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    labels:
-      - no milestone
     commit-message:
       prefix: test
     cooldown:
@@ -18,8 +16,6 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    labels:
-      - no milestone
     commit-message:
       prefix: ci
     cooldown:
