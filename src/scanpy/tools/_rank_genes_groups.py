@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import numba
 import numpy as np
@@ -15,7 +15,7 @@ from scverse_misc import Deprecation, deprecated_arg
 
 from .. import _utils
 from .. import logging as logg
-from .._compat import CSBase, DaskArray, warn
+from .._compat import CSBase, CSRBase, DaskArray, warn
 from .._docs import (
     DEPR_RAW,
     doc_mask,
@@ -130,6 +130,368 @@ def _tiecorrect(rankvals: NDArray[np.number]) -> NDArray[np.float64]:
             tc[j] = 1.0 - (cnt**3 - cnt).sum() / (size**3 - size)
 
     return tc
+
+
+def _has_zero(data: NDArray[np.number]) -> bool:
+    """Whether ``data`` contains a zero (scanning in parallel and stopping early)."""
+    if data.size == 0:
+        return False
+    if (
+        not data.dtype.isnative
+        or data.dtype.kind not in "iuf"
+        or data.itemsize not in (4, 8)
+    ):
+        return bool((data == 0).any())  # dtypes outside numba’s fast kernels
+    n_blocks = min(numba.get_num_threads(), data.size)
+    return _has_zero_kernel(data, n_blocks=n_blocks)
+
+
+@njit
+def _has_zero_kernel(data: NDArray[np.number], *, n_blocks: int) -> bool:
+    found = np.zeros(n_blocks, dtype=np.bool)
+    size = data.shape[0]
+    for block in numba.prange(n_blocks):
+        for i in range(block * size // n_blocks, (block + 1) * size // n_blocks):
+            if data[i] == 0:
+                found[block] = True
+                break
+    return found.any()
+
+
+class _RankSums(NamedTuple):
+    """Output of :func:`_rank_sums_vs_rest`.
+
+    The groups are the selected groups, then a last one for the cells in none of them.
+    """
+
+    rank_sums: NDArray[np.float64]
+    """Rank sum per selected group and gene."""
+    value_sums: NDArray[np.float64] | None
+    """Sum of ``value_func`` of the stored values per group and gene, in row order."""
+    nnz: NDArray[np.int64]
+    """Number of nonzero values (after ``value_func``) per group and gene."""
+    codes: NDArray[np.integer]
+    """Each cell’s group."""
+    group_sizes: NDArray[np.int64]
+    """Number of cells per group."""
+
+
+def _rank_sums_vs_rest(
+    x: NDArray[np.number] | CSBase,
+    groups_masks_obs: NDArray[np.bool],
+    *,
+    value_func: Callable[[NDArray], NDArray] | None = None,
+) -> _RankSums | None:
+    """Sum of each gene’s ranks over all cells, per group, for CSR ``x``.
+
+    Gives the same sums as ranking dense chunks with :func:`rankdata`: ranks are
+    half-integers, so their float64 sums are exact in any order (below 2**52,
+    i.e. up to about 9e7 cells).
+    With ``value_func``, the same pass also sums ``value_func`` of the stored values per group,
+    adding them in row order like :func:`scanpy.get.aggregate`.
+    Returns `None` for input it doesn’t handle (not CSR, other dtypes,
+    duplicate entries, NaN or overlapping groups), which then takes the dense-chunk path.
+    """
+    if not isinstance(x, CSRBase) or 0 in x.shape:
+        return None
+    data = x.data
+    if data.dtype.kind in "biu" and data.dtype.itemsize <= 4:
+        data = data.astype(np.float64)
+    elif data.dtype not in (np.float32, np.float64):
+        return None
+
+    n_cells, n_genes = x.shape
+    n_groups = groups_masks_obs.shape[0]
+    # each cell’s group, or `n_groups` for cells in no selected group
+    codes = np.full(n_cells, n_groups, dtype=np.min_scalar_type(n_groups))
+    for group, mask in enumerate(groups_masks_obs):
+        codes[mask] = group
+    group_sizes = np.bincount(codes, minlength=n_groups + 1)
+    if (group_sizes[:n_groups] != groups_masks_obs.sum(axis=1)).any():
+        return None  # overlapping masks (possible via `adata.uns[f"{groupby}_masks"]`)
+
+    n_threads = numba.get_num_threads()
+    # row chunks with about the same number of entries
+    bounds = np.searchsorted(x.indptr, np.linspace(0, x.nnz, n_threads + 1))
+    bounds[0], bounds[-1] = 0, n_cells
+    colptr, offsets, no_duplicates = _csr_transpose_offsets(
+        x.indptr, x.indices, n_genes, bounds.astype(np.int64)
+    )
+    if not no_duplicates:
+        return None
+    values = np.empty(colptr[-1], dtype=data.dtype)
+    value_groups = np.empty(colptr[-1], dtype=codes.dtype)
+    _csr_transpose(
+        x.indptr,
+        x.indices,
+        data,
+        codes=codes,
+        bounds=bounds,
+        offsets=offsets,
+        values=values,
+        value_groups=value_groups,
+    )
+    # largest genes first, so threads get similar work
+    order = np.argsort(-np.diff(colptr), kind="stable")
+    uint = np.uint32 if values.dtype == np.float32 else np.uint64
+    rank_sums, value_sums, nnz, no_nan = _rank_sums_by_group(
+        colptr,
+        values.view(uint),
+        value_groups,
+        values if value_func is None else value_func(values),
+        group_sizes,
+        order=order,
+        n_blocks=min(n_threads, n_genes),
+    )
+    if not no_nan:
+        return None
+    return _RankSums(
+        rank_sums[:n_groups],
+        None if value_func is None else value_sums,
+        nnz,
+        codes,
+        group_sizes,
+    )
+
+
+@njit
+def _csr_transpose_offsets(
+    indptr: NDArray[np.integer],
+    indices: NDArray[np.integer],
+    n_cols: int,
+    bounds: NDArray[np.int64],
+) -> tuple[NDArray[np.int64], NDArray[np.int64], bool]:
+    """Column pointers of the transpose, and where each row chunk starts in each column.
+
+    The third return value is `False` if a row has a column more than once.
+    """
+    n_chunks = bounds.shape[0] - 1
+    offsets = np.zeros((n_chunks, n_cols), dtype=np.int64)
+    duplicate = np.zeros(n_chunks, dtype=np.bool)
+    for chunk in numba.prange(n_chunks):
+        last_row = np.full(n_cols, -1, dtype=np.int64)
+        for row in range(bounds[chunk], bounds[chunk + 1]):
+            for i in range(indptr[row], indptr[row + 1]):
+                col = indices[i]
+                if last_row[col] == row:
+                    duplicate[chunk] = True
+                last_row[col] = row
+                offsets[chunk, col] += 1
+    colptr = np.zeros(n_cols + 1, dtype=np.int64)
+    for chunk in range(n_chunks):
+        colptr[1:] += offsets[chunk]
+    colptr = np.cumsum(colptr)
+    pos = colptr[:-1].copy()
+    for chunk in range(n_chunks):
+        for col in range(n_cols):
+            count = offsets[chunk, col]
+            offsets[chunk, col] = pos[col]
+            pos[col] += count
+    return colptr, offsets, not duplicate.any()
+
+
+@njit
+def _csr_transpose(
+    indptr: NDArray[np.integer],
+    indices: NDArray[np.integer],
+    data: NDArray[np.floating],
+    *,
+    codes: NDArray[np.integer],
+    bounds: NDArray[np.int64],
+    offsets: NDArray[np.int64],
+    values: NDArray[np.floating],
+    value_groups: NDArray[np.integer],
+) -> None:
+    """Write each column’s values and the groups of their rows, in row order (counting sort)."""
+    for chunk in numba.prange(bounds.shape[0] - 1):
+        for row in range(bounds[chunk], bounds[chunk + 1]):
+            group = codes[row]
+            for i in range(indptr[row], indptr[row + 1]):
+                col = indices[i]
+                pos = offsets[chunk, col]
+                values[pos] = data[i]
+                value_groups[pos] = group
+                offsets[chunk, col] = pos + 1
+
+
+@njit
+def _rank_sums_by_group(
+    colptr: NDArray[np.int64],
+    bits: NDArray[np.unsignedinteger],
+    value_groups: NDArray[np.integer],
+    sum_values: NDArray[np.floating],
+    group_sizes: NDArray[np.int64],
+    *,
+    order: NDArray[np.intp],
+    n_blocks: int,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.int64], bool]:
+    """Per column, rank all cells (implicit zeros included) and sum the ranks per group.
+
+    ``bits`` are the stored floats viewed as unsigned integers.
+    Also sums ``sum_values`` per group (in row order) and counts its nonzero values per group.
+    Each thread takes every ``n_blocks``-th column of ``order``.
+    The last return value is `False` if there is a NaN.
+    """
+    n_groups = group_sizes.shape[0]
+    n_cols = colptr.shape[0] - 1
+    rank_sums = np.zeros((n_groups, n_cols), dtype=np.float64)
+    value_sums = np.zeros((n_groups, n_cols), dtype=np.float64)
+    nnz = np.zeros((n_groups, n_cols), dtype=np.int64)
+    has_nan = np.zeros(n_blocks, dtype=np.bool)
+    for block in numba.prange(n_blocks):
+        size = colptr[order[block] + 1] - colptr[order[block]]
+        keys = np.empty((2, size), dtype=np.uint64)
+        groups = np.empty((2, size), dtype=value_groups.dtype)
+        group_sums = np.empty(n_groups, dtype=np.float64)
+        group_nnz = np.empty(n_groups, dtype=np.int64)
+        for j in range(block, order.shape[0], n_blocks):
+            col = order[j]
+            start, stop = colptr[col], colptr[col + 1]
+            group_sums[:] = 0
+            group_nnz[:] = 0
+            for i in range(start, stop):
+                group_sums[value_groups[i]] += sum_values[i]
+                group_nnz[value_groups[i]] += sum_values[i] != 0
+            value_sums[:, col] = group_sums
+            nnz[:, col] = group_nnz
+            has_nan[block] |= _rank_sums_column(
+                bits[start:stop],
+                value_groups[start:stop],
+                group_sizes,
+                rank_sums[:, col],
+                (keys, groups, group_sums, group_nnz),
+            )
+    return rank_sums, value_sums, nnz, not has_nan.any()
+
+
+@numba.njit(cache=True)  # noqa: TID251
+def _rank_sums_column(
+    col_bits: NDArray[np.unsignedinteger],
+    col_groups: NDArray[np.integer],
+    group_sizes: NDArray[np.int64],
+    out: NDArray[np.float64],
+    scratch: tuple[
+        NDArray[np.uint64], NDArray[np.integer], NDArray[np.float64], NDArray[np.int64]
+    ],
+) -> bool:
+    """Rank one column’s stored values among all cells and write the rank sums per group.
+
+    ``col_bits`` are float32 or float64 values viewed as unsigned integers.
+    ``scratch`` holds ``(2, n)`` key and group buffers and per-group buffers;
+    afterwards the last one holds the number of nonzero values per group.
+    Returns whether there is a NaN.
+    """
+    keys, groups, group_sums, group_nnz = scratch
+    if col_bits.itemsize == 4:
+        inf_bits = np.uint64(0x7F80_0000)
+    else:
+        inf_bits = np.uint64(0x7FF0_0000_0000_0000)
+    sign = np.uint64(1) << np.uint64(col_bits.itemsize * 8 - 1)
+    all_ones = (sign << np.uint64(1)) - np.uint64(1)
+    group_sums[:] = 0
+    group_nnz[:] = 0
+    has_nan = False
+    n = n_neg = 0
+    for i in range(col_bits.shape[0]):
+        v = np.uint64(col_bits[i])
+        magnitude = v & ~sign & all_ones
+        if magnitude == 0:  # 0.0 and -0.0 rank with the implicit zeros
+            continue
+        has_nan |= magnitude > inf_bits
+        is_neg = v & sign != 0
+        n_neg += is_neg
+        # flip so that the unsigned order is the float order
+        keys[0, n] = v ^ all_ones if is_neg else v ^ sign
+        groups[0, n] = col_groups[i]
+        group_nnz[col_groups[i]] += 1
+        n += 1
+    _radix_sort(keys[0], groups[0], n, keys[1], groups[1])
+    n_zeros = group_sizes.sum() - n
+    # ranks are 1-based; tied values get the mean of their ranks,
+    # and the zeros sit between the negative and positive values
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and keys[0, j] == keys[0, i]:
+            j += 1
+        rank = (i + 1 + j) / 2.0 + (n_zeros if i >= n_neg else 0)
+        for q in range(i, j):
+            group_sums[groups[0, q]] += rank
+        i = j
+    zero_rank = n_neg + (n_zeros + 1) / 2.0
+    for g in range(group_sums.shape[0]):
+        out[g] = group_sums[g] + (group_sizes[g] - group_nnz[g]) * zero_rank
+    return has_nan
+
+
+@numba.njit(cache=True)  # noqa: TID251
+def _radix_sort(
+    keys: NDArray[np.uint64],
+    payload: NDArray[np.integer],
+    n: int,
+    keys_tmp: NDArray[np.uint64],
+    payload_tmp: NDArray[np.integer],
+) -> None:
+    """Stable sort of ``keys[:n]`` with ``payload``, only over the bits that differ."""
+    if n < 48:  # insertion sort
+        for i in range(1, n):
+            key, pay, j = keys[i], payload[i], i - 1
+            while j >= 0 and keys[j] > key:
+                keys[j + 1], payload[j + 1] = keys[j], payload[j]
+                j -= 1
+            keys[j + 1], payload[j + 1] = key, pay
+        return
+    diff = np.uint64(0)
+    for i in range(1, n):
+        diff |= keys[i] ^ keys[0]
+    if diff == 0:
+        return
+    one = np.uint64(1)
+    lo, hi = 0, 64
+    while not (diff >> np.uint64(lo)) & one:
+        lo += 1
+    while not (diff >> np.uint64(hi - 1)) & one:
+        hi -= 1
+    # fewest passes with digits of at most `max_bits`, split evenly
+    max_bits = 12 if n >= 8192 else (10 if n >= 512 else 8)
+    n_passes = -(-(hi - lo) // max_bits)
+    digit_bits = -(-(hi - lo) // n_passes)
+    digit_mask = np.uint64((1 << digit_bits) - 1)
+    hist = _digit_starts(keys[:n], lo, n_passes, digit_bits)
+    src_k, src_p, dst_k, dst_p = keys, payload, keys_tmp, payload_tmp
+    for p in range(n_passes):
+        sh = np.uint64(lo + p * digit_bits)
+        for i in range(n):
+            d = (src_k[i] >> sh) & digit_mask
+            pos = hist[p, d]
+            dst_k[pos], dst_p[pos] = src_k[i], src_p[i]
+            hist[p, d] = pos + 1
+        src_k, src_p, dst_k, dst_p = dst_k, dst_p, src_k, src_p
+    swapped = n_passes % 2 == 1
+    if swapped:
+        keys[:n] = src_k[:n]
+        payload[:n] = src_p[:n]
+
+
+@numba.njit(cache=True)  # noqa: TID251
+def _digit_starts(
+    keys: NDArray[np.uint64], lo: int, n_passes: int, digit_bits: int
+) -> NDArray[np.int64]:
+    """Where each digit value starts in the output of each radix pass, from one read of ``keys``."""
+    n_bins = 1 << digit_bits
+    digit_mask = np.uint64(n_bins - 1)
+    starts = np.zeros((n_passes, n_bins), dtype=np.int64)
+    for i in range(keys.shape[0]):
+        key = keys[i] >> np.uint64(lo)
+        for p in range(n_passes):
+            starts[p, (key >> np.uint64(p * digit_bits)) & digit_mask] += 1
+    for p in range(n_passes):
+        total = 0
+        for d in range(n_bins):
+            count = starts[p, d]
+            starts[p, d] = total
+            total += count
+    return starts
 
 
 def _ranks(
@@ -390,7 +752,7 @@ class _RankGenes:
             x = np.asarray(x)
 
         # for correct getnnz calculation
-        if isinstance(x, CSBase):
+        if isinstance(x, CSBase) and _has_zero(x.data):
             x.eliminate_zeros()
         return adata_comp, x
 
@@ -587,7 +949,45 @@ class _RankGenes:
 
             yield group_index, scores, pvals
 
-    def wilcoxon(self, *, tie_correct: bool) -> Generator[_TestResult]:
+    def _rank_sums_and_stats(
+        self, *, exponentiate_values: bool
+    ) -> NDArray[np.float64] | None:
+        """Rank sums vs rest from :func:`_rank_sums_vs_rest`, or `None` if it doesn’t apply.
+
+        For float data, the same pass gives the group sums and nonzero counts
+        that :meth:`_stats_vs_rest` gets from :func:`~scanpy.get.aggregate`
+        (with the same additions in the same order), so it also sets the basic stats.
+        """
+        float_data = isinstance(self.X, CSRBase) and self.X.dtype in (
+            np.float32,
+            np.float64,
+        )
+        value_func = None
+        if float_data:
+            value_func = self.expm1_func if exponentiate_values else np.asarray
+        res = _rank_sums_vs_rest(self.X, self.groups_masks_obs, value_func=value_func)
+        if res is None:
+            return None
+        k = self.groups_masks_obs.shape[0]
+        sel = pd.Index(self.groups_order).get_indexer(self.group_col)
+        if res.value_sums is not None and np.array_equal(
+            res.codes, np.where(sel >= 0, sel, k)
+        ):
+            counts = res.group_sizes
+            mean = np.zeros_like(res.value_sums)
+            np.divide(
+                res.value_sums, counts[:, None], out=mean, where=counts[:, None] > 0
+            )
+            nnz = res.nnz.astype(np.float64) if self.comp_pts else None
+            self.means = mean[:k]
+            self.vars = None
+            self.pts = nnz[:k] / counts[:k, None] if self.comp_pts else None
+            self._derive_rest_stats(counts, mean, None, nnz, k, need_var=False)
+        return res.rank_sums
+
+    def wilcoxon(
+        self, *, tie_correct: bool, rank_sums: NDArray[np.float64] | None = None
+    ) -> Generator[_TestResult]:
         from scipy import stats
 
         n_genes = self.X.shape[1]
@@ -633,19 +1033,10 @@ class _RankGenes:
         # If no reference group exists,
         # ranking needs only to be done once (full mask)
         else:
-            n_groups = self.groups_masks_obs.shape[0]
-            scores = np.zeros((n_groups, n_genes))
             n_cells = self.X.shape[0]
-
-            if tie_correct:
-                tc_coef = np.zeros((n_groups, n_genes))
-
-            for ranks, left, right in _ranks(self.X):
-                if tie_correct:
-                    tc_coef[:, left:right] = _tiecorrect(ranks)
-                # sum up adjusted_ranks to calculate W_m,n
-                for group_index, mask_obs in enumerate(self.groups_masks_obs):
-                    scores[group_index, left:right] = ranks[mask_obs, :].sum(axis=0)
+            scores, tc_coef = rank_sums, None
+            if scores is None:
+                scores, tc_coef = self._rank_sums_dense_chunks(tie_correct=tie_correct)
 
             for group_index, mask_obs in enumerate(self.groups_masks_obs):
                 n_active = np.count_nonzero(mask_obs)
@@ -663,6 +1054,22 @@ class _RankGenes:
                 pvals = 2 * stats.distributions.norm.sf(np.abs(scores[group_index, :]))
 
                 yield group_index, scores[group_index], pvals
+
+    def _rank_sums_dense_chunks(
+        self, *, tie_correct: bool
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64] | None]:
+        """Rank dense chunks of genes over all cells and sum the ranks per group."""
+        n_groups = self.groups_masks_obs.shape[0]
+        n_genes = self.X.shape[1]
+        scores = np.zeros((n_groups, n_genes))
+        tc_coef = np.zeros((n_groups, n_genes)) if tie_correct else None
+        for ranks, left, right in _ranks(self.X):
+            if tie_correct:
+                tc_coef[:, left:right] = _tiecorrect(ranks)
+            # sum up adjusted_ranks to calculate W_m,n
+            for group_index, mask_obs in enumerate(self.groups_masks_obs):
+                scores[group_index, left:right] = ranks[mask_obs, :].sum(axis=0)
+        return scores, tc_coef
 
     def logreg(self, **kwds) -> Generator[_TestResult]:
         # if reference is not set, then the groups listed will be compared to the rest
@@ -744,13 +1151,22 @@ class _RankGenes:
             generate_test_results = list(self.t_test(method))
             if not mean_in_log_space:
                 self._basic_stats(exponentiate_values=True)
-        elif "wilcoxon" in method:
-            generate_test_results = (
-                self.illico(tie_correct=tie_correct)
-                if "illico" in method
-                else self.wilcoxon(tie_correct=tie_correct)
-            )
+        elif "illico" in method:
+            generate_test_results = self.illico(tie_correct=tie_correct)
             self._basic_stats(exponentiate_values=not mean_in_log_space)
+        elif method == "wilcoxon":
+            rank_sums = (
+                None
+                if tie_correct or self.ireference is not None
+                else self._rank_sums_and_stats(
+                    exponentiate_values=not mean_in_log_space
+                )
+            )
+            generate_test_results = self.wilcoxon(
+                tie_correct=tie_correct, rank_sums=rank_sums
+            )
+            if self.means is None:
+                self._basic_stats(exponentiate_values=not mean_in_log_space)
         elif method == "logreg":
             generate_test_results = self.logreg(**kwds)
 

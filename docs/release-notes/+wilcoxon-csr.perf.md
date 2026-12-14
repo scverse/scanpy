@@ -1,0 +1,1 @@
+Speed up {func}`~scanpy.tl.rank_genes_groups` with `method="wilcoxon"` against the rest on CSR input by ranking each gene’s stored values in one parallel pass instead of densifying chunks; for float data the same pass gives the group means and `pts`. Results are unchanged {smaller}`E Xie`
