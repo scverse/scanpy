@@ -3,41 +3,32 @@
 First, check out {doc}`versioning` to see which kind of release you want to make.
 That page also explains concepts like *pre-releases* and applications thereof.
 
-## Preparing the release
+## Making the release
 
-1. Switch to the `main` branch for a major/minor release and the respective release series branch for a *patch* release (e.g. `1.8.x` when releasing version 1.8.4).
-2. Run `hatch run towncrier:build` to generate a PR that creates a new release notes file. Wait for the PR to be auto-merged.
-3. If it is a *patch* release, merge the backport PR (see {ref}`versioning-tooling`) into the `main` branch.
+1. Go to the [release workflow][] and click {guilabel}`Run workflow`.
+2. Select the branch: `main` for a major/minor release,
+   or the release series branch for a *patch* release (e.g. `1.9.x` when releasing version `1.9.6`).
+3. Optionally enter the version, such as `1.10.0rc1`.
+   By default, it’s the next minor version on `main` (e.g. `1.10.0`) and the next patch version on a release series branch (e.g. `1.9.6`).
 
-## Actually making the release
+This opens a PR that compiles the release notes, set to merge automatically once CI passes.
+When it is merged, the workflow:
 
-1. Go to GitHub’s [releases][] page.
-2. Click the {guilabel}`Draft a new release` button.
-3. Open the {guilabel}`Choose a tag` dropdown and type the version of the tag you want to release, such as `1.9.6`.
-4. Select the dropdown entry {guilabel}`+ Create new tag: 1.<minor>.<patch> on publish`.
-5. In the second dropdown {guilabel}`Target:`, select the base branch i.e. `main` for a minor/major release,
-   and e.g. `1.9.x` for our example patch release `1.9.6`.
-6. If the version is a *pre-release* version, such as `1.7.0rc1` or `1.10.0a1`, tick the {guilabel}`Set as a pre-release` checkbox.
+- creates the tag and GitHub [release][releases] (marked as a pre-release for versions like `1.10.0rc1`),
+  and uploads the package to PyPI;
+- for a patch release: backports the release notes to `main` (see {ref}`versioning-tooling`), merge that PR;
+- for an `X.Y.0` release: creates the `X.Y.x` release series branch.
 
+[release workflow]: https://github.com/scverse/scanpy/actions/workflows/release.yml
 [releases]: https://github.com/scverse/scanpy/releases
 
 ## After making a release
 
-After *any* release has been made:
-
-- Create a milestone for the next release (in case you made a bugfix release) or releases (in case of a major/minor release).
-  For bugfix releases, this should have `on-merge: backport to 0.<minor>.x`,
-  so the [meeseeksdev][] bot will create a backport PR. See {doc}`versioning` for more info.
-- Clear out and close the milestone you just made a release for.
-
 After a *major* or *minor* release has been made:
 
 - Tweet about it! Announce it on Zulip! Announce it on Discourse! Think about making a bot for this! Maybe actually do that?
-- Create a new release notes file for the next minor release. This should only be added to the dev branch.
-- Tag the development branch. If you just released `1.7.0`, this would be `1.8.0.dev0`.
-- Create a new branch for this release series, like `1.7.x`. This should get a new release notes file.
 
-[meeseeksdev]: https://meeseeksbox.github.io
+No development version tag is needed: the `release-branch-semver` version scheme makes `main` count up to the next minor version.
 
 ## Debugging the build process
 
@@ -62,10 +53,9 @@ You can also upload the package to <test.pypi.org> ([tutorial][testpypi tutorial
 $ twine upload --repository testpypi dist/*
 ```
 
-The above approximates what the [publish workflow][] does automatically for us.
+The above approximates what the [release workflow][] does automatically for us.
 If you want to replicate the process more exactly, make sure you are careful,
 and create a version tag before building (make sure you delete it after uploading to TestPyPI!).
 
 [hatch-build]: https://hatch.pypa.io/latest/config/build/
 [testpypi tutorial]: https://packaging.python.org/page/tutorials/packaging-projects/#uploading-the-distribution-archives
-[publish workflow]: https://github.com/scverse/scanpy/tree/main/.github/workflows/publish.yml
