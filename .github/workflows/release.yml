@@ -43,9 +43,14 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: false
+      # commit as the app that opens the PR, so the commit is attributed to the PR’s author
       - run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          id=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+        env:
+          SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
       - run: uv run --script ci/scripts/towncrier_automation.py "$VERSION"
         env:
           VERSION: ${{ inputs.version }}
