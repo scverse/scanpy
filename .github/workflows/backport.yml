@@ -71,6 +71,7 @@ jobs:
           target_branches: ${{ steps.auto.outputs.branch }}
           # matches the exclusion in the “version branches” ruleset (which includes `*.*.x`)
           branch_name: auto-backport-${pull_number}-${target_branch}
-          pull_title: "Backport PR #${pull_number} on branch ${target_branch} (${pull_title})"
+          # keeps the conventional commit type first. release.yml relies on the “(backport #” part
+          pull_title: "${pull_title} (backport #${pull_number} to ${target_branch})"
           merge_commits: skip
           experimental: '{"conflict_resolution": "draft_commit_conflicts"}'
