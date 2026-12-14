@@ -55,26 +55,12 @@ class _RNGIgraph:
         self._rng = np.random.default_rng(rng)
         # igraph calls `getrandbits` a lot, so bind the fastest source once.
         # (`random_raw` is ~10× faster than `.integers(…)`)
-        if isinstance(self._rng, _LegacyRng):
+        self._raw: Callable[[], int] = (
             # Match 64-bit LP64 `RandomState.tomaxint()` (63 bits) on all platforms.
-            orig = self._rng.state
-            st = orig.get_state(legacy=False)
-            bg: BitGenerator = getattr(np.random, st["bit_generator"])()
-            shared = np.random.RandomState(bg)
-            shared.set_state(st)
-            self._rng = _LegacyRng(self._rng.arg, shared)
-            self._sync_state: (
-                tuple[np.random.RandomState, np.random.RandomState] | None
-            ) = (orig, shared)
-            raw = bg.random_raw
-            self._raw: Callable[[], int] = (
-                (lambda: ((raw() << 32) | raw()) >> 1)
-                if isinstance(bg, np.random.MT19937)
-                else (lambda: raw() >> 1)
-            )
-        else:
-            self._sync_state = None
-            self._raw = self._rng.bit_generator.random_raw
+            (lambda rs=self._rng.state: int(rs.randint(1 << 64, dtype=np.uint64)) >> 1)
+            if isinstance(self._rng, _LegacyRng)
+            else self._rng.bit_generator.random_raw
+        )
 
     def getrandbits(self, k: int) -> int:
         return self._raw() & ((1 << k) - 1)
@@ -101,9 +87,6 @@ def _set_igraph_rng(rng: SeedLike | RNGLike | None) -> Generator[None]:
         yield None
     finally:
         igraph.set_random_number_generator(random)
-        if ig_rng._sync_state is not None:
-            orig, shared = ig_rng._sync_state
-            orig.set_state(shared.get_state(legacy=False))
 
 
 ###################################
