@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # /// script
-# dependencies = [ "towncrier", "packaging", "vcs-versioning" ]
+# dependencies = [ "towncrier", "packaging", "vcs-versioning", "prek" ]
 # ///
 """Script to automate towncrier release note PRs."""
 
@@ -87,6 +87,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     # Run towncrier
     subprocess.run(
         ["towncrier", "build", f"--version={args.version}", "--yes"], check=True
+    )
+    # Apply the hooks’ fixes like autofix.ci would. No `check`: prek fails when it changes files
+    subprocess.run(
+        ["prek", "run", f"--files=docs/release-notes/{args.version}.md"], check=False
     )
 
     # Check if we are on the main branch to know if we need to backport
