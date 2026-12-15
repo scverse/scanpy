@@ -522,11 +522,9 @@ def _scrublet_call_doublets(  # noqa: PLR0913
 
     # Call scrublet-specific preprocessing where specified
 
-    if mean_center and normalize_variance:
-        pipeline.zscore(scrub)
-    elif mean_center:
-        pipeline.mean_center(scrub)
-    elif normalize_variance:
+    # PCA centers implicitly using the observed gene means. Keep the matrices
+    # sparse here, including when both centering and variance scaling are requested.
+    if normalize_variance:
         pipeline.normalize_variance(scrub)
 
     # Do PCA. Scrublet fits to the observed matrix and decomposes both observed
@@ -535,12 +533,10 @@ def _scrublet_call_doublets(  # noqa: PLR0913
 
     if mean_center:
         logg.info("Embedding transcriptomes using PCA...")
-        pipeline.pca(scrub, n_prin_comps=n_prin_comps, svd_solver="arpack", rng=rng)
+        pipeline.pca(scrub, n_prin_comps=n_prin_comps, rng=rng)
     else:
         logg.info("Embedding transcriptomes using Truncated SVD...")
-        pipeline.truncated_svd(
-            scrub, n_prin_comps=n_prin_comps, algorithm="arpack", rng=rng
-        )
+        pipeline.truncated_svd(scrub, n_prin_comps=n_prin_comps, rng=rng)
 
     # Score the doublets
 

@@ -7,21 +7,19 @@ if TYPE_CHECKING:
 
     import numpy as np
     import pandas as pd
-    from anndata import AnnData
     from numpy.typing import NDArray
 
     from .._compat import CSBase
 
 
 def rename_groups(
-    adata: AnnData,
-    restrict_key: str,
+    restrict_groups: pd.Series,
     *,
     restrict_categories: Iterable[str],
     restrict_indices: NDArray[np.bool],
     groups: NDArray,
 ) -> pd.Series[str]:
-    all_groups = adata.obs[restrict_key].astype("U")
+    all_groups = restrict_groups.astype("U")
     prefix = f"{'-'.join(restrict_categories)},"
     new_groups = [prefix + g for g in groups.astype("U")]
     all_groups.iloc[restrict_indices] = new_groups
@@ -29,8 +27,7 @@ def rename_groups(
 
 
 def restrict_adjacency(
-    adata: AnnData,
-    restrict_key: str,
+    restrict_groups: pd.Series,
     *,
     restrict_categories: Sequence[str],
     adjacency: CSBase,
@@ -39,10 +36,10 @@ def restrict_adjacency(
         msg = "You need to use strings to label categories, e.g. '1' instead of 1."
         raise ValueError(msg)
     for c in restrict_categories:
-        if c not in adata.obs[restrict_key].cat.categories:
-            msg = f"{c!r} is not a valid category for {restrict_key!r}"
+        if c not in restrict_groups.cat.categories:
+            msg = f"{c!r} is not a valid category of `restrict_to`’s groups"
             raise ValueError(msg)
-    restrict_indices = adata.obs[restrict_key].isin(restrict_categories).to_numpy()
+    restrict_indices = restrict_groups.isin(restrict_categories).to_numpy()
     adjacency = adjacency[restrict_indices, :]
     adjacency = adjacency[:, restrict_indices]
     return adjacency, restrict_indices

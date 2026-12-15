@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from .._compat import CSBase, CSRBase
-    from ..get._types import RepAcc
+    from ..get._types import ItemAcc, RepAcc
 
 
 def _choose_representation(
@@ -124,14 +125,26 @@ def get_init_pos_from_paga(
     *,
     rng: np.random.Generator,
     adjacency: CSBase,
+    paga: ItemAcc | None = None,
 ) -> NDArray[np.float64]:
-    if "pos" not in adata.uns.get("paga", {}):
-        msg = "Plot PAGA first, so that `adata.uns['paga']['pos']` exists."
+    """Get initial positions from a `tl.paga` result, `A.uns['paga']` by default."""
+    if paga is None:
+        res, where = adata.uns.get("paga", {}), "A.uns['paga']"
+    else:
+        res, where = adata[paga] if paga.isin(adata) else {}, repr(paga)
+        if (
+            not isinstance(res, Mapping)
+            or not {"groups", "connectivities"} <= res.keys()
+        ):
+            msg = f"`{where}` is not a result of `tl.paga`, so it can’t be used as `init_pos`."
+            raise ValueError(msg)
+    if "pos" not in res:
+        msg = f"Plot PAGA first, so that `{where}['pos']` exists."
         raise ValueError(msg)
 
-    groups = adata.obs[adata.uns["paga"]["groups"]]
-    pos = adata.uns["paga"]["pos"]
-    connectivities_coarse = adata.uns["paga"]["connectivities"]
+    groups = adata.obs[res["groups"]]
+    pos = res["pos"]
+    connectivities_coarse = res["connectivities"]
     init_pos = np.ones((adjacency.shape[0], 2))
     # spawn sub-rngs so this can maybe be parallelized without changing random number generation
     for i, (group_pos, sub_rng) in enumerate(

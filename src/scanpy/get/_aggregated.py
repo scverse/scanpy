@@ -25,7 +25,14 @@ from ._kernels import (
     mean_var_csr,
     mean_var_dense,
 )
-from ._use import _check_mask, _get_arr, _get_vec, _refs_dim, _resolve_ref
+from ._use import (
+    _check_mask,
+    _get_arr,
+    _get_vec,
+    _ref_names,
+    _refs_dim,
+    _resolve_ref,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
@@ -408,16 +415,7 @@ def aggregate(  # noqa: PLR0913
     data = _get_arr(adata, use, dim=dim, layer=layer, obsm=obsm, varm=varm)
 
     values = _get_vec(adata, by, dim=dim, compat=True)
-    dim_df = pd.DataFrame({
-        (
-            ref
-            if isinstance(ref, str)
-            else ref.idx
-            if isinstance(ref.idx, str)
-            else str(ref)
-        ): value
-        for ref, value in zip(by, values, strict=True)
-    })
+    dim_df = pd.DataFrame(dict(zip(_ref_names(by), values, strict=True)))
 
     mask = _check_mask(adata, mask, dim)
     categorical, new_label_df = _combine_categories(dim_df)

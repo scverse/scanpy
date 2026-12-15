@@ -329,3 +329,7 @@ def test_score_genes_cell_cycle_out() -> None:
     np.testing.assert_array_equal(adata.obs["p"], res.phase)
     with pytest.raises(TypeError, match=r"must be a `bool` or a mapping"):
         sc.tl.score_genes_cell_cycle(adata, **kw, out=A.obs["x"])
+    # `use` strings are resolved
+    adata_l = AnnData(np.zeros((30, 40)), layers=dict(l=adata.X))
+    res_l = sc.tl.score_genes_cell_cycle(adata_l, **kw, use="layers.l", out=True)
+    np.testing.assert_array_equal(res_l.phase, res.phase)

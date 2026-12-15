@@ -14,17 +14,41 @@ key = "test"
 
 
 @pytest.mark.parametrize("groupby", ["bulk_labels", ["bulk_labels", "phase"]])
-@pytest.mark.parametrize("key_added", [None, "custom"])
-def test_dendrogram_key_added(groupby, key_added):
+@pytest.mark.parametrize(
+    ("kw", "path"),
+    [
+        pytest.param({}, None, id="default"),
+        pytest.param(dict(key_added="custom"), ("custom",), id="key_added"),
+        pytest.param(
+            dict(out="uns.custom"), ("custom",), marks=needs.anndata_uns_acc, id="str"
+        ),
+        pytest.param(
+            dict(out=lambda acc: acc.uns["nested"]["custom"]),
+            ("nested", "custom"),
+            marks=needs.anndata_uns_acc,
+            id="nested",
+        ),
+    ],
+)
+def test_dendrogram_out(groupby, kw: dict, path: tuple[str, ...] | None) -> None:
     adata = pbmc68k_reduced()
-    sc.tl.dendrogram(adata, groupby=groupby, key_added=key_added)
-    if key_added is not None:
-        key = key_added
-    elif isinstance(groupby, list):
-        key = f"dendrogram_{'_'.join(groupby)}"
+    if callable(out := kw.get("out")):
+        from anndata.acc import A
+
+        adata.uns["nested"] = {}
+        kw = dict(out=out(A))
+    if "key_added" in kw:
+        with pytest.warns(FutureWarning, match=r"argument key_added is deprecated"):
+            sc.tl.dendrogram(adata, groupby=groupby, **kw)
     else:
-        key = f"dendrogram_{groupby}"
-    assert key in adata.uns
+        sc.tl.dendrogram(adata, groupby=groupby, **kw)
+    if path is None:
+        groupby = groupby if isinstance(groupby, list) else [groupby]
+        path = (f"dendrogram_{'_'.join(groupby)}",)
+    item = adata.uns
+    for k in path:
+        item = item[k]
+    assert "dendrogram_info" in item
 
 
 def test_dendrogram_out_true():
@@ -101,3 +125,46 @@ def test_dendrogram_groupby_ref():
     adata = pbmc68k_reduced()
     sc.tl.dendrogram(adata, groupby=[A.obs["bulk_labels"], "phase"])
     assert "dendrogram_bulk_labels_phase" in adata.uns
+
+
+def test_dendrogram_unused_categories(caplog: pytest.LogCaptureFixture) -> None:
+    """Categories without observations go last instead of failing (#2418)."""
+    from scipy.cluster.hierarchy import is_valid_linkage
+
+    adata = pbmc68k_reduced()
+    used = adata.obs["bulk_labels"].cat.categories
+    sc.tl.dendrogram(adata, groupby="bulk_labels")
+    expected = adata.uns["dendrogram_bulk_labels"]
+
+    adata.obs["bulk_labels"] = adata.obs["bulk_labels"].cat.add_categories([
+        "empty1",
+        "empty2",
+    ])
+    caplog.clear()
+    dat = sc.tl.dendrogram(adata, groupby="bulk_labels", out=True)
+    assert "['empty1', 'empty2']" in caplog.text
+    assert "no observations" in caplog.text
+
+    n = len(used)
+    assert dat["categories_ordered"] == [
+        *expected["categories_ordered"],
+        "empty1",
+        "empty2",
+    ]
+    assert dat["categories_idx_ordered"] == [
+        *expected["categories_idx_ordered"],
+        n,
+        n + 1,
+    ]
+    assert is_valid_linkage(dat["linkage"])
+    # same tree over the used categories, with cluster ids shifted past the new leaves
+    z, z_exp = dat["linkage"][: n - 1], expected["linkage"]
+    np.testing.assert_array_equal(z[:, 2:], z_exp[:, 2:])
+    np.testing.assert_array_equal(
+        z[:, :2], np.where(z_exp[:, :2] < n, z_exp[:, :2], z_exp[:, :2] + 2)
+    )
+    corr = dat["correlation_matrix"]
+    assert corr.shape == (n + 2, n + 2)
+    np.testing.assert_allclose(corr[:n, :n], expected["correlation_matrix"])
+    assert np.isnan(corr[n:]).all()
+    assert np.isnan(corr[:, n:]).all()

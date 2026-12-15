@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, assert_never, cast, overload
 
-from ._compat import warn
 from ._settings import Default, Preset, settings
 
 if TYPE_CHECKING:
@@ -86,12 +85,7 @@ def _embedding_keys(
 def _draw_graph_keys(
     key_added: str | None, *, layout: str, key_added_ext: str | None
 ) -> _EmbeddingKeys:
-    if key_added_ext is not None:
-        msg = "Passing `key_added_ext` is deprecated, use `out` instead, e.g. `out=A.obsm['k']`."
-        warn(msg, category=FutureWarning)
-        suffix = key_added_ext
-    else:
-        suffix = layout
+    suffix = layout if key_added_ext is None else key_added_ext
     if key_added is None:
         return _EmbeddingKeys("draw_graph", f"X_draw_graph_{suffix}")
     formatted = key_added.format(layout=suffix)

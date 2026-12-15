@@ -366,6 +366,7 @@ CELL_CYCLE_BASES: CellCycleResult[_SetRep] = CellCycleResult(
 
 
 @_doc_params(
+    use=doc_use("Which matrix to score on.", legacy=(), layers_only=True),
     out=doc_out_multi(
         dict(
             s_score="By default written to `A.obs['S_score']`.",
@@ -375,7 +376,7 @@ CELL_CYCLE_BASES: CellCycleResult[_SetRep] = CellCycleResult(
         example="{'phase': A.obs['cc_phase']}",
         returns=":class:`~scanpy.tl.CellCycleResult`",
         primary=False,
-    )
+    ),
 )
 @deprecated_copy
 def score_genes_cell_cycle(
@@ -383,6 +384,7 @@ def score_genes_cell_cycle(
     *,
     s_genes: Sequence[str],
     g2m_genes: Sequence[str],
+    use: LayerAcc | str | None = None,
     out: CellCycleOut | bool = False,
     # deprecated
     copy: bool = False,
@@ -404,6 +406,7 @@ def score_genes_cell_cycle(
         List of genes associated with S phase.
     g2m_genes
         List of genes associated with G2M phase.
+    {use}
     {out}
     copy
         Copy `adata` or modify it inplace.
@@ -443,7 +446,7 @@ def score_genes_cell_cycle(
 
     ctrl_size = min(len(s_genes), len(g2m_genes))
     s_score, g2m_score = (
-        score_genes(adata, genes, out=True, ctrl_size=ctrl_size, **kwargs)
+        score_genes(adata, genes, use=use, out=True, ctrl_size=ctrl_size, **kwargs)
         for genes in (s_genes, g2m_genes)
     )
 

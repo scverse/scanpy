@@ -50,6 +50,8 @@ def _design_matrix(
         return_type="dataframe",
     )
     model = model.drop([batch_key], axis=1)
+    for col in model.select_dtypes("category"):
+        model[col] = model[col].cat.remove_unused_categories()
     numerical_covariates = model.select_dtypes("number").columns.array
 
     logg.info(f"Found {design.shape[1]} batches\n")
@@ -111,6 +113,19 @@ def _standardize_data(
     n_array = float(sum(n_batches))
 
     design = _design_matrix(model, batch_key, batch_levels)
+    if la.matrix_rank(design) < design.shape[1]:
+        cov_design = design.iloc[:, n_batch:]
+        if la.matrix_rank(cov_design) < cov_design.shape[1]:
+            msg = (
+                "Covariates are confounded with each other. "
+                "Remove redundant covariates before running combat."
+            )
+        else:
+            msg = (
+                "At least one covariate is confounded with batch. "
+                "Remove it before running combat."
+            )
+        raise ValueError(msg)
 
     # compute pooled variance estimator
     b_hat = np.dot(np.dot(la.inv(np.dot(design.T, design)), design.T), data.T)

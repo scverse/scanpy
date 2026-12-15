@@ -20,12 +20,14 @@ from .._docs import (
     DEPR_NEIGHBORS_KEY,
     DEPR_OBSP_GRAPH,
     doc_out_key,
+    doc_ref_compat,
     doc_rng,
 )
 from .._settings import Default, settings
 from .._utils import _doc_params
 from .._utils.random import _accepts_legacy_random_state, _LegacyRng, _set_igraph_rng
 from ..get._out import _out_key, deprecated_copy
+from ..get._use import _get_vec
 from ..neighbors._common import _use_graph
 from ._docs import (
     doc_adata,
@@ -44,7 +46,7 @@ if TYPE_CHECKING:
     from .._compat import CSBase
     from .._settings.presets import LeidenFlavor
     from .._utils.random import RNGLike, SeedLike
-    from ..get._types import GraphAcc, VecRef
+    from ..get._types import AdRef, GraphAcc, VecRef
 
     try:  # sphinx-autodoc-typehints + optional dependency
         from leidenalg.VertexPartition import MutableVertexPartition
@@ -59,7 +61,7 @@ if TYPE_CHECKING:
 
 @_doc_params(
     doc_adata=doc_adata,
-    restrict_to=doc_restrict_to,
+    restrict_to=f"{doc_restrict_to}\n    The key can also be a reference, e.g. `A.obs['louvain']`.\n    {doc_ref_compat}",
     adjacency=doc_adjacency,
     neighbors_key=doc_neighbors_key.format(method="leiden"),
     obsp=doc_obsp,
@@ -85,7 +87,7 @@ def leiden(  # noqa: PLR0913
     adata: AnnData,
     resolution: float = 1,
     *,
-    restrict_to: tuple[str, Sequence[str]] | None = None,
+    restrict_to: tuple[AdRef | str, Sequence[str]] | None = None,
     rng: SeedLike | RNGLike | None = None,
     directed: bool | Default | None = Default(
         repr="None (in 2.0: True for 'igraph' and 'leidenalg')"
@@ -208,9 +210,13 @@ def leiden(  # noqa: PLR0913
     )
     if restrict_to is not None:
         restrict_key, restrict_categories = restrict_to
+        restrict_groups = pd.Series(
+            _get_vec(adata, restrict_key, dim="obs", compat=True),
+            index=adata.obs_names,
+            dtype="category",
+        )
         adjacency, restrict_indices = restrict_adjacency(
-            adata,
-            restrict_key,
+            restrict_groups,
             restrict_categories=restrict_categories,
             adjacency=adjacency,
         )
@@ -261,8 +267,7 @@ def leiden(  # noqa: PLR0913
     groups = np.array(part.membership)
     if restrict_to is not None:
         groups = rename_groups(
-            adata,
-            restrict_key=restrict_key,
+            restrict_groups,
             restrict_categories=restrict_categories,
             restrict_indices=restrict_indices,
             groups=groups,

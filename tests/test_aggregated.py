@@ -707,6 +707,12 @@ def test_acc_api(
             id="by-dims",
         ),
         pytest.param(
+            lambda a: dict(by=[a.obs["blobs"], a.X[:, "0"]]),
+            ValueError,
+            "same source",
+            id="by-sources",
+        ),
+        pytest.param(
             lambda a: dict(use=a.varm["test"]),
             ValueError,
             r"`dim`.*'obs'.*`use`.*.var.",

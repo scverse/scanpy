@@ -99,7 +99,7 @@ scrublet = [ "scikit-image>=0.25" ]
 skmisc = [ "scikit-misc>=0.5.1" ]
 illico = [ "illico>=0.6" ]
 scanpy2 = [
-    "anndata>=0.13.3",
+    "anndata>=0.14",
     "holoviews>=1.23.2",
     "hv-anndata>=0.0.3a5",
     "igraph>=1",

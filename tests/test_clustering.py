@@ -279,7 +279,8 @@ def test_leiden_objective_function(adata_neighbors):
         ),
     ],
 )
-def test_clustering_subset(adata_neighbors, clustering, key):
+@pytest.mark.parametrize("as_ref", [False, True], ids=["str", "ref"])
+def test_clustering_subset(adata_neighbors, clustering, key, *, as_ref: bool):
     from anndata.acc import A
 
     clustering(adata_neighbors, out=A.obs[key])
@@ -291,7 +292,7 @@ def test_clustering_subset(adata_neighbors, clustering, key):
         key_sub = f"{key}_sub"
         clustering(
             adata_neighbors,
-            restrict_to=(key, [c]),
+            restrict_to=(A.obs[key] if as_ref else key, [c]),
             out=A.obs[key_sub],
         )
         # Get new clustering labels

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import singledispatch, wraps
 from typing import TYPE_CHECKING, NamedTuple, TypedDict
 
@@ -12,7 +13,14 @@ from scipy import sparse
 from scverse_misc import Deprecation, deprecated_arg
 
 from scanpy.get._out import _out_dests, _write_dests
-from scanpy.get._use import _get_arr, _resolve_layer
+from scanpy.get._types import AdRef, MultiAcc
+from scanpy.get._use import (
+    _get_arr,
+    _get_vec,
+    _ref_names,
+    _resolve_layer,
+    _resolve_ref,
+)
 from scanpy.preprocessing._distributed import materialize_as_ndarray
 
 from .._compat import CSBase, CSRBase, DaskArray, warn
@@ -35,7 +43,34 @@ if TYPE_CHECKING:
     from numpy._typing._array_like import NDArray
 
     from ..get._out import OutKind
-    from ..get._types import LayerAcc, MultiAcc
+    from ..get._types import LayerAcc
+
+
+type QcVars = (
+    Mapping[str, AdRef | str] | MultiAcc | Collection[AdRef | str] | AdRef | str
+)
+
+
+def _qc_masks(adata: AnnData, qc_vars: QcVars) -> dict[str, NDArray[np.bool]]:
+    """Get the boolean `.var` masks `qc_vars` points to, by the name of their metrics."""
+    if isinstance(qc_vars, Mapping):
+        return {
+            name: np.asarray(_get_vec(adata, ref, dim="var"))
+            for name, ref in qc_vars.items()
+        }
+    if isinstance(qc_vars, MultiAcc):
+        masks = _get_arr(adata, qc_vars, dim="var")
+        if isinstance(masks, pd.DataFrame):
+            return {str(k): col.to_numpy() for k, col in masks.items()}
+        return {str(i): np.asarray(col) for i, col in enumerate(np.asarray(masks).T)}
+    refs = _resolve_ref([qc_vars] if isinstance(qc_vars, AdRef | str) else qc_vars)
+    if not refs:
+        return {}
+    masks = _get_vec(adata, refs, dim="var", compat=True)
+    return {
+        name: np.asarray(mask)
+        for name, mask in zip(_ref_names(refs), masks, strict=True)
+    }
 
 
 @_doc_params(
@@ -50,7 +85,7 @@ def describe_obs(  # noqa: PLR0913
     *,
     expr_type: str = "counts",
     var_type: str = "genes",
-    qc_vars: Collection[str] = (),
+    qc_vars: QcVars = (),
     percent_top: Collection[int] | None = (50, 100, 200, 500),
     use: LayerAcc | str | None = None,
     layer: str | None = None,
@@ -117,10 +152,8 @@ def describe_obs(  # noqa: PLR0913
             obs_metrics[f"pct_{expr_type}_in_top_{n}_{var_type}"] = (
                 proportions[:, i] * 100
             )
-    for qc_var in qc_vars:
-        obs_metrics[f"total_{expr_type}_{qc_var}"] = stats.sum(
-            x[:, adata.var[qc_var].to_numpy()], axis=1
-        )
+    for qc_var, mask in _qc_masks(adata, qc_vars).items():
+        obs_metrics[f"total_{expr_type}_{qc_var}"] = stats.sum(x[:, mask], axis=1)
         if log1p:
             obs_metrics[f"log1p_total_{expr_type}_{qc_var}"] = np.log1p(
                 obs_metrics[f"total_{expr_type}_{qc_var}"]
@@ -245,7 +278,7 @@ def calculate_qc_metrics(  # noqa: PLR0913
     *,
     expr_type: str = "counts",
     var_type: str = "genes",
-    qc_vars: Collection[str] | str = (),
+    qc_vars: QcVars = (),
     percent_top: Collection[int] | None = (50, 100, 200, 500),
     use: LayerAcc | str | None = None,
     out: MultiAcc | str | QcMetricsOut | bool | Default = Default(
@@ -338,10 +371,6 @@ def calculate_qc_metrics(  # noqa: PLR0913
     x = _get_arr(adata, _resolve_layer(use), use_raw=use_raw, layer=layer)
     if isinstance(x, CSBase):
         x.eliminate_zeros()
-
-    # Convert qc_vars to list if str
-    if isinstance(qc_vars, str):
-        qc_vars = [qc_vars]
 
     obs_metrics = describe_obs(
         adata,

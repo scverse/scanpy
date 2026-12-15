@@ -335,6 +335,8 @@ def test_out_single_wrong_kind(adata_neighbors: AnnData) -> None:
 
     with pytest.raises(TypeError, match=r"`out` must point to `\.obsm`"):
         sc.tl.umap(adata_neighbors, out=A.obs["mine"])
+    with pytest.raises(TypeError, match=r"`out` must point to `\.uns`"):
+        sc.tl.paga(adata_neighbors, out=A.obsm["mine"])
 
 
 def test_out_multi_mapping(adata: AnnData) -> None:

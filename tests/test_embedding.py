@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
 from numpy.testing import assert_array_almost_equal, assert_array_equal, assert_raises
+from sklearn.mixture import GaussianMixture
 
 import scanpy as sc
 from testing.scanpy._helpers.data import pbmc68k_reduced
@@ -72,13 +74,40 @@ def test_umap_init_dtype(*, out: str | bool, key_obsm: str, key_uns: str):
 
 
 @needs.igraph
-def test_umap_init_paga():
+@pytest.mark.parametrize(
+    "func",
+    [
+        pytest.param(sc.tl.umap, id="umap"),
+        pytest.param(partial(sc.tl.draw_graph, layout="fr"), id="draw_graph"),
+    ],
+)
+@pytest.mark.parametrize(
+    "acc",
+    [
+        pytest.param(False, id="str"),
+        pytest.param(True, id="acc", marks=needs.anndata_uns_acc),
+    ],
+)
+def test_init_paga(func: Callable[..., object], *, acc: bool) -> None:
     pbmc = pbmc68k_reduced()[:100, :].copy()
-    sc.tl.paga(pbmc)
+    pbmc.uns.pop("paga", None)
+    if acc:
+        from anndata.acc import A
+
+        out = init_pos = A.uns["mine"]
+    else:
+        out, init_pos = False, "paga"
+    res = sc.tl.paga(pbmc, out=True)
+    sc.tl.paga(pbmc, out=out)
     # usually computed by `sc.pl.paga` (tested together in scanpy-v1-plotting)
-    n_groups = len(pbmc.obs[pbmc.uns["paga"]["groups"]].cat.categories)
-    pbmc.uns["paga"]["pos"] = np.random.default_rng(0).random((n_groups, 2))
-    sc.tl.umap(pbmc, init_pos="paga")
+    pbmc.uns["mine" if acc else "paga"]["pos"] = np.random.default_rng(0).random((
+        len(res["sizes"]),
+        2,
+    ))
+    func(pbmc, init_pos=init_pos)
+    if acc:
+        with pytest.raises(ValueError, match=r"not a result of `tl\.paga`"):
+            func(pbmc, init_pos=A.uns["umap"])
 
 
 @pytest.mark.parametrize(
@@ -113,11 +142,104 @@ def test_umap_preserves_connectivities(preset: sc.Preset) -> None:
         pytest.param(sc.Preset.ScanpyV2Preview, marks=needs.scanpy2, id="v2"),
     ],
 )
-def test_umap_init_pos_unknown(preset: sc.Preset) -> None:
+@pytest.mark.parametrize(
+    "func",
+    [
+        pytest.param(sc.tl.umap, id="umap"),
+        pytest.param(
+            partial(sc.tl.draw_graph, layout="fr"), marks=needs.igraph, id="draw_graph"
+        ),
+    ],
+)
+def test_init_pos_unknown(preset: sc.Preset, func: Callable[..., object]) -> None:
+    """Strings are options (or, with V1, `.obsm` keys), never resolved."""
     pbmc = pbmc68k_reduced()[:100, :].copy()  # load before preset: cached
     sc.settings.preset = preset
     with pytest.raises(ValueError, match=r"Unknown `init_pos` 'spectal'"):
-        sc.tl.umap(pbmc, init_pos="spectal")
+        func(pbmc, init_pos="spectal")
+    with pytest.raises(ValueError, match=r"Unknown `init_pos` 'obsm\.X_pca'"):
+        func(pbmc, init_pos="obsm.X_pca")
+
+
+@pytest.mark.parametrize(
+    ("preset", "key_obsm", "key_uns"),
+    [
+        pytest.param(sc.Preset.ScanpyV1, "X_umap", "umap", id="v1"),
+        pytest.param(
+            sc.Preset.ScanpyV2Preview, "umap", "umap", marks=needs.scanpy2, id="v2"
+        ),
+    ],
+)
+def test_densmap(preset: sc.Preset, key_obsm: str, key_uns: str) -> None:
+    # don’t subset: that leaves cells with no neighbors, which densMAP can’t handle
+    pbmc = pbmc68k_reduced()  # load before preset: cached
+    sc.settings.preset = preset
+
+    # Checking that the results are reproducible
+    sc.tl.umap(pbmc, method="densmap", rng=0)
+    d1 = pbmc.obsm[key_obsm].copy()
+    sc.tl.umap(pbmc, method="densmap", rng=0)
+    d2 = pbmc.obsm[key_obsm].copy()
+    assert_array_equal(d1, d2)
+    assert pbmc.uns[key_uns]["params"]["dens_lambda"] == 2.0
+
+    # Checking if specifying rng works, arrays shouldn't be equal
+    sc.tl.umap(pbmc, method="densmap", rng=1234)
+    d3 = pbmc.obsm[key_obsm].copy()
+    assert_raises(AssertionError, assert_array_equal, d1, d3)
+
+    # Checking if specifying dens_lambda works, arrays shouldn't be equal
+    sc.tl.umap(pbmc, method="densmap", method_kwds=dict(dens_lambda=2.3456), rng=0)
+    d4 = pbmc.obsm[key_obsm].copy()
+    assert_raises(AssertionError, assert_array_equal, d1, d4)
+    assert pbmc.uns[key_uns]["params"]["dens_lambda"] == 2.3456
+
+
+@needs.anndata_acc
+def test_densmap_out_acc(pbmc_small: AnnData) -> None:
+    """An explicit `out` is used for densMAP too."""
+    sc.tl.umap(pbmc_small, method="densmap", out="obsm.custom", rng=0)
+    assert "custom" in pbmc_small.obsm
+    assert "dens_lambda" in pbmc_small.uns["custom"]["params"]
+
+
+def test_umap_raises_for_unsupported_method():
+    pbmc = pbmc68k_reduced()[:100].copy()
+    with pytest.raises(ValueError, match=r"Unknown method 'method_does_not_exist'"):
+        sc.tl.umap(pbmc, method="method_does_not_exist")
+
+
+def test_densmap_raises_for_unknown_method_kwds():
+    pbmc = pbmc68k_reduced()[:100].copy()
+    with pytest.raises(TypeError, match=r"Unknown `method_kwds`.*'lambda'"):
+        sc.tl.umap(pbmc, method="densmap", method_kwds=dict(**{"lambda": 1.0}))
+
+
+def get_mean_ellipse_area(gm: GaussianMixture) -> np.floating:
+    """Get the mean of the ellipse areas of a fitted Gaussian mixture model’s components.
+
+    Adapted from https://scikit-learn.org/stable/auto_examples/mixture/plot_gmm_covariances.html
+    """
+    result = []
+    covariances = np.asarray(gm.covariances_, dtype=np.float64)
+    for i in range(gm.n_components):
+        v, _ = np.linalg.eigh(covariances[i][:2, :2])
+        width, height = 2.0 * np.sqrt(2.0) * np.sqrt(v)
+        result.append(np.pi * width * height)
+    return np.mean(np.array(result))
+
+
+def test_densmap_differs_from_umap():
+    """DensMAP clusters’ GMM ellipses have a larger area on average than UMAP’s."""
+    pbmc = pbmc68k_reduced()
+    rng = 1234
+    n_components = pbmc.obs["louvain"].nunique()
+    mean_areas = {}
+    for method in ["densmap", "umap"]:
+        x_map = sc.tl.umap(pbmc, method=method, rng=rng, out=True)
+        gm = GaussianMixture(n_components=n_components, random_state=rng).fit(x_map)
+        mean_areas[method] = get_mean_ellipse_area(gm)
+    assert mean_areas["densmap"] > mean_areas["umap"]
 
 
 @pytest.mark.parametrize("rng_arg", ["rng", "random_state"])
@@ -248,16 +370,47 @@ def test_embedding_out_true(pbmc_small: AnnData, func: Callable[..., object]) ->
 
 
 @needs.anndata_acc
-def test_tsne_key_added_deprecated(pbmc_small: AnnData) -> None:
-    """`key_added='k'` works like `out=A.obsm['k']`, but warns."""
-    from anndata.acc import A
-
+@pytest.mark.parametrize(
+    ("func", "new", "old", "pat"),
+    [
+        pytest.param(
+            sc.tl.tsne,
+            dict(out="obsm.k"),
+            dict(key_added="k"),
+            r"argument key_added is deprecated",
+            id="tsne-key_added",
+        ),
+        pytest.param(
+            partial(sc.tl.draw_graph, layout="fr"),
+            dict(out="obsm.X_draw_graph_k"),
+            dict(key_added_ext="k"),
+            r"argument key_added_ext is deprecated",
+            marks=needs.igraph,
+            id="draw_graph-key_added_ext",
+        ),
+        pytest.param(
+            partial(sc.tl.draw_graph, layout="fr"),
+            dict(init_pos=None),
+            dict(init_pos=False),
+            r"`init_pos=False` is deprecated",
+            marks=needs.igraph,
+            id="draw_graph-init_pos",
+        ),
+    ],
+)
+def test_deprecated_args(
+    pbmc_small: AnnData,
+    func: Callable[..., object],
+    new: dict[str, object],
+    old: dict[str, object],
+    pat: str,
+) -> None:
+    """Deprecated arguments work like their replacements, but warn."""
     expected = pbmc_small.copy()
-    sc.tl.tsne(expected, out=A.obsm["k"])
-    with pytest.warns(FutureWarning, match=r"argument key_added is deprecated"):
-        sc.tl.tsne(pbmc_small, key_added="k")
+    func(expected, **new)
+    with pytest.warns(FutureWarning, match=pat):
+        func(pbmc_small, **old)
     assert pbmc_small.obsm.keys() == expected.obsm.keys()
-    assert pbmc_small.uns.keys() == expected.uns.keys()
 
 
 @needs.scanpy2

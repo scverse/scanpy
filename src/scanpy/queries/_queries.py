@@ -324,10 +324,9 @@ def _enrich_anndata(
         pval_cutoff=pval_cutoff,
         log2fc_min=log2fc_min,
         log2fc_max=log2fc_max,
-        gene_symbols=gene_symbols,
     )
+    names = de["names"].dropna()
     if gene_symbols is not None:
-        gene_list = list(de[gene_symbols].dropna())
-    else:
-        gene_list = list(de["names"].dropna())
+        names = adata.var[gene_symbols][names].dropna()
+    gene_list = list(names)
     return enrich(gene_list, org=org, gprofiler_kwargs=gprofiler_kwargs)

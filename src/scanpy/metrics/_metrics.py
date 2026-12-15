@@ -11,8 +11,11 @@ from natsort import natsorted
 from pandas.api.types import CategoricalDtype
 from scverse_misc import deprecated_arg
 
-from .._docs import DEPR_NEIGHBORS_KEY
-from .._utils import _doc_params, get_igraph_from_adjacency
+from .._docs import DEPR_NEIGHBORS_KEY, doc_ref_compat
+from .._settings import Default
+from .._utils import _doc_params, dim_acc, get_igraph_from_adjacency
+from ..get._types import AdRef
+from ..get._use import _get_vec, _obs_col
 from ..neighbors._common import _use_graph
 from ..tools._docs import doc_use_neighbors
 
@@ -120,7 +123,7 @@ def modularity(
 def modularity(
     adata: AnnData,
     /,
-    labels: str | AnyArrayLike = "leiden",
+    labels: AdRef | str | AnyArrayLike | Default = Default("A.obs['leiden']"),
     *,
     use: GraphAcc | str | None = None,
     mode: Literal["calculate", "update", "retrieve"] = "calculate",
@@ -128,12 +131,12 @@ def modularity(
 ) -> float: ...
 
 
-@_doc_params(use=doc_use_neighbors())
+@_doc_params(use=doc_use_neighbors(), ref=doc_ref_compat)
 @deprecated_arg("neighbors_key", DEPR_NEIGHBORS_KEY)
 def modularity(
     adata_or_connectivities: AnnData | AnyArrayLike | SpBase,
     /,
-    labels: str | AnyArrayLike = "leiden",
+    labels: AdRef | str | AnyArrayLike | Default = Default("A.obs['leiden']"),
     *,
     use: GraphAcc | str | None = None,
     is_directed: bool | None = None,
@@ -149,7 +152,8 @@ def modularity(
         The AnnData object containing the data or a weighted adjacency matrix representing the graph.
     labels
         Cluster labels for each node in the graph.
-        When `AnnData` is provided, this can be the key in `adata.obs` that contains the clustering labels and defaults to `"leiden"`.
+        When `AnnData` is provided, this can be a reference to the clustering labels, e.g. `A.obs['leiden']` (the default).
+        {ref}
     {use}
         Only used when `AnnData` is provided.
     is_directed
@@ -177,7 +181,7 @@ def modularity(
             neighbors_key=neighbors_key,
             mode=mode,
         )
-    if isinstance(labels, str):
+    if isinstance(labels, AdRef | str | Default):
         msg = "`labels` must be provided as array when passing a connectivities array"
         raise TypeError(msg)
     if is_directed is None:
@@ -192,24 +196,31 @@ def modularity_adata(
     adata: AnnData,
     /,
     *,
-    labels: str | AnyArrayLike,
+    labels: AdRef | str | AnyArrayLike | Default,
     use: GraphAcc | str | None,
     neighbors_key: str | None,
     mode: Literal["calculate", "update", "retrieve"],
 ) -> float:
-    if mode in {"retrieve", "update"} and not isinstance(labels, str):
-        msg = "`labels` must be a string when `mode` is `'retrieve'` or `'update'`"
-        raise ValueError(msg)
+    if isinstance(labels, Default):
+        labels = dim_acc("leiden", dim="obs")
+    is_ref = isinstance(labels, AdRef | str)
+    if mode in {"retrieve", "update"}:
+        if not is_ref:
+            msg = (
+                "`labels` must be a reference when `mode` is `'retrieve'` or `'update'`"
+            )
+            raise ValueError(msg)
+        key = _obs_col(labels, param="labels")
     if mode == "retrieve":
-        return adata.uns[labels]["modularity"]
+        return adata.uns[key]["modularity"]
 
-    labels_vec = adata.obs[labels] if isinstance(labels, str) else labels
+    labels_vec = _get_vec(adata, labels, dim="obs", compat=True) if is_ref else labels
     connectivities = _use_graph(adata, use, neighbors_key=neighbors_key)
 
     # distances are treated as symmetric, so connectivities as well
     m = modularity(connectivities, labels_vec, is_directed=False)
     if mode == "update":
-        adata.uns[labels]["modularity"] = m
+        adata.uns[key]["modularity"] = m
     return m
 
 

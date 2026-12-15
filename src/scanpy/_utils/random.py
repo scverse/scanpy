@@ -55,11 +55,15 @@ class _RNGIgraph:
         self._rng = np.random.default_rng(rng)
         # igraph calls `getrandbits` a lot, so bind the fastest source once.
         # (`random_raw` is ~10× faster than `.integers(…)`)
-        self._raw: Callable[[], int] = (
-            self._rng.state.tomaxint
-            if isinstance(self._rng, _LegacyRng)
-            else self._rng.bit_generator.random_raw
-        )
+        self._raw: Callable[[], int]
+        if not isinstance(self._rng, _LegacyRng):
+            self._raw = self._rng.bit_generator.random_raw
+        elif np.iinfo("long").bits == 64:  # LP64 (Linux, macOS)
+            self._raw = self._rng.state.tomaxint
+        else:  # Match LP64 `RandomState.tomaxint()` (63 bits) where `long` is 32 bits
+            self._raw = lambda rs=self._rng.state: (
+                int(rs.randint(1 << 64, dtype=np.uint64)) >> 1
+            )
 
     def getrandbits(self, k: int) -> int:
         return self._raw() & ((1 << k) - 1)

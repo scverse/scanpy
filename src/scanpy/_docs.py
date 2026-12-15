@@ -149,8 +149,8 @@ def doc_out_key(
     """Docs for the `out` parameter of a function with one output, and the `key_added` it replaces.
 
     `key_added` describes `key_added='k'`: how to say it with `out`,
-    or, without `example` (the output only goes to `.uns`), what it names.
-    Without `example`, `out` can’t be an accessor until there are `.uns` accessors.
+    or, without `example`, what it names.
+    Without `example`, `out` can’t be an accessor.
     """
     acc = (
         ""
@@ -158,7 +158,11 @@ def doc_out_key(
         else (
             f"    Given by an accessor, e.g. `{example}`.\n"
             "    :class:`str`\\ s are :meth:`anndata.acc.AdAcc.resolve`\\ d.\n"
-            "    Accompanying :attr:`~anndata.AnnData.uns` entries are stored under the same key.\n"
+            + (
+                ""
+                if example.startswith("A.uns")
+                else "    Accompanying :attr:`~anndata.AnnData.uns` entries are stored under the same key.\n"
+            )
         )
     )
     return f"""\

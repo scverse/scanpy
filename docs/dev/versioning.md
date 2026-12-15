@@ -27,21 +27,24 @@ Valid version numbers are described in [PEP 440](https://peps.python.org/pep-044
 ## Tooling
 
 To be sure we can follow this scheme and maintain some agility in development, we use some tooling and development practices.
-When a minor release is made, a release branch should be cut and pushed to the main repo (e.g. `1.7.x` for the `1.7` release series).
+When a minor release is made, a release branch is created automatically (e.g. `1.7.x` for the `1.7` release series, see {doc}`release`).
 
-For PRs which fix an bug in the most recent minor release, the changes will need to added to both the development and release branches.
-To accomplish this, PRs which fix bugs are assigned a patch version milestone such as `1.7.4`.
-Once the PR is approved and merged, the bot will attempt to make a backport and open a PR.
-This will sometimes require manual intervention due to merge conflicts or test failures.
+Bug fixes and performance improvements should be added to both the development and the newest release branch.
+To accomplish this, merged PRs into `main` whose title starts with `fix:` or `perf:` are automatically backported to the newest release branch,
+which opens a PR into that branch.
+If such a PR shouldn’t be backported, add the {guilabel}`no backport` label before merging.
+To backport any other PR to the newest release branch, add the {guilabel}`backport` label.
 
 ### Technical details
 
-The [meeseeks bot][] reacts to commands like this,
-given as a comment on the PR, or a label or milestone description:
+The [backport workflow][] uses [backport-action][], which also reacts to labels like {guilabel}`backport main`,
+for backporting to a specific branch.
+Labels can also be added after merging.
 
-> @Meeseeksdev backport \<branch>
+If cherry-picking runs into a conflict, a draft PR with the conflicting commit is created,
+and the original PR gets a comment with instructions on how to resolve it.
+For larger conflicts, the interactive [backport CLI][] (`npx backport`) can also help.
 
-In our case, these commands are part of the milestone description,
-which causes the merge of a PR assigned to a milestone to trigger the bot.
-
-[meeseeks bot]: https://meeseeksbox.github.io
+[backport workflow]: https://github.com/scverse/scanpy/actions/workflows/backport.yml
+[backport-action]: https://github.com/korthout/backport-action
+[backport CLI]: https://github.com/sorenlouv/backport

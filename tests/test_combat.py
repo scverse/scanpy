@@ -75,6 +75,8 @@ def test_categorical_covariates(covariates: list[str]) -> None:
         ),
         index=adata.obs_names,
     ).astype("category")
+    # unused categories must not make the design matrix singular
+    adata.obs["cond"] = adata.obs["cond"].cat.add_categories("unused")
 
     corrected = sc.pp.combat(adata, "batch", covariates=covariates, out=True)
 
@@ -118,6 +120,20 @@ def test_combat_single_cell_batch():
 
     with pytest.raises(ValueError, match="fewer than 2 cells"):
         sc.pp.combat(adata, batch="batch")
+
+
+@pytest.mark.parametrize(
+    ("covariates", "match"),
+    [(["batch"], "with batch"), (["cond", "cond2"], "with each other")],
+)
+def test_confounded_covariates(covariates: list[str], match: str) -> None:
+    adata = sc.datasets.blobs()
+    adata.obs["batch"] = adata.obs["blobs"]
+    adata.obs["cond"] = adata.obs["cond2"] = pd.Categorical(
+        np.random.default_rng(0).choice(["a", "b"], adata.n_obs)
+    )
+    with pytest.raises(ValueError, match=match):
+        sc.pp.combat(adata, "blobs", covariates=covariates)
 
 
 def test_silhouette():
