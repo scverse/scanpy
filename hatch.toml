@@ -12,7 +12,6 @@ scripts.clean = "git clean -fdX -- {args:docs}"
 
 [envs.towncrier]
 scripts.create = "towncrier create {args}"
-scripts.build = "python3 ci/scripts/towncrier_automation.py {args}"
 scripts.clean = "git restore --source=HEAD --staged --worktree -- docs/release-notes"
 
 [envs.hatch-check-fmt]
