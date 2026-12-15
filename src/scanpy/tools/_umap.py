@@ -321,8 +321,12 @@ def _densmap_kwds(
     if unknown := set(method_kwds) - {"dens_lambda", "dens_frac", "dens_var_shift"}:
         msg = f"Unknown `method_kwds` for `method='densmap'`: {sorted(unknown)}"
         raise TypeError(msg)
+    distances = neighbors["distances"]
     return {
-        "graph_dists": neighbors["distances"],
+        # Every edge of the (symmetric) graph needs its distance, and umap-learn
+        # counts a missing one as 0. The kNN distances only hold each cell’s own
+        # neighbors, so symmetrize them like umap-learn’s `UMAP` class does.
+        "graph_dists": distances.maximum(distances.T),
         "n_neighbors": neigh_params.get("n_neighbors", 15),
         # Defaults from umap-learn’s `UMAP` class
         "lambda": method_kwds.get("dens_lambda", 2.0),
