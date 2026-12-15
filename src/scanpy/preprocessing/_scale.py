@@ -341,11 +341,11 @@ def scale_array[A: _Array](
 
     if (
         zero_center
-        and isinstance(x, CSRBase)
+        and isinstance(x, CSBase)
         and x.dtype in (np.float32, np.float64)
         and x.has_canonical_format
     ):
-        x, mean, std = _scale_csr_to_dense(x, max_value=max_value)
+        x, mean, std = _scale_sparse_to_dense(x, max_value=max_value)
         return (x, mean, std) if return_mean_std else x
 
     x, mean, std = _center_and_std(x, zero_center=zero_center)
@@ -404,8 +404,8 @@ def scale_array_masked[A: _Array](
         return x
 
 
-def _scale_csr_to_dense(
-    x: CSRBase, *, max_value: float | None
+def _scale_sparse_to_dense(
+    x: CSBase, *, max_value: float | None
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
     """Center, scale, and clip `x` into a new dense array in a single pass."""
     warn("zero-centering a sparse array/matrix densifies it.", UserWarning)
@@ -416,10 +416,16 @@ def _scale_csr_to_dense(
     background = (0 - mean) / std
     if max_value is not None:
         background = clip_array(background, max_value=max_value, zero_center=True)
-    out = np.empty(x.shape, dtype=np.float64)
-    _scale_csr_to_dense_kernel(
-        x, mean=mean, std=std, background=background, max_value=max_value, out=out
-    )
+    if isinstance(x, CSRBase):
+        out = np.empty(x.shape, dtype=np.float64, order="C")
+        _scale_csr_to_dense_kernel(
+            x, mean=mean, std=std, background=background, max_value=max_value, out=out
+        )
+    else:
+        out = np.empty(x.shape, dtype=np.float64, order="F")
+        _scale_csc_to_dense_kernel(
+            x, mean=mean, std=std, background=background, max_value=max_value, out=out
+        )
     return out, mean, std
 
 
@@ -444,6 +450,30 @@ def _scale_csr_to_dense_kernel(
                 elif val < -max_value:
                     val = -max_value
             out[i, col] = val
+
+
+@njit
+def _scale_csc_to_dense_kernel(
+    x: CSCBase,
+    *,
+    mean: NDArray[np.float64],
+    std: NDArray[np.float64],
+    background: NDArray[np.float64],
+    max_value: float | None,
+    out: NDArray[np.float64],
+) -> None:
+    for col in numba.prange(out.shape[1]):
+        out[:, col] = background[col]
+        m = mean[col]
+        s = std[col]
+        for j in range(x.indptr[col], x.indptr[col + 1]):
+            val = (x.data[j] - m) / s
+            if max_value is not None:
+                if val > max_value:
+                    val = max_value
+                elif val < -max_value:
+                    val = -max_value
+            out[x.indices[j], col] = val
 
 
 @njit
