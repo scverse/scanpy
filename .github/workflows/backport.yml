@@ -1,0 +1,77 @@
+name: Backport
+
+# Backports merged PRs (labels can also be added after merging):
+# - PRs into `main` go to the newest release branch (e.g. `1.13.x`)
+#   if they are labelled “backport”, or are `fix:` or `perf:` PRs not labelled “no backport”.
+# - PRs with a `backport <branch>` label go to that branch (e.g. `backport main`).
+on:
+  # needed for a write token on PRs from forks. No PR code is run, it’s only cherry-picked
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    types: [closed, labeled]
+
+permissions: {}
+
+jobs:
+  backport:
+    name: Backport
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.pull_request.merged && (
+        github.event.action == 'closed' ||
+        github.event.label.name == 'backport' ||
+        startsWith(github.event.label.name, 'backport ')
+      )
+    steps:
+      # PRs created with the default `GITHUB_TOKEN` don’t trigger CI, so use the app’s token
+      - uses: actions/create-github-app-token@v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ vars.PR_CREATOR_APP_ID }}
+          private-key: ${{ secrets.PR_CREATOR_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write # to backport changes to .github/workflows
+      # backport-action pushes using the persisted credentials, and no artifacts are uploaded
+      - uses: actions/checkout@v7.0.1 # zizmor: ignore[artipacked]
+        with: { fetch-depth: 0, token: "${{ steps.app-token.outputs.token }}" }
+      - name: Find newest release branch if wanted
+        id: auto
+        if: github.event.pull_request.base.ref == 'main'
+        env:
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          HAS_BACKPORT: ${{ contains(github.event.pull_request.labels.*.name, 'backport') }}
+          HAS_NO_BACKPORT: ${{ contains(github.event.pull_request.labels.*.name, 'no backport') }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if [[ "$ACTION" == labeled ]]; then
+            [[ "$LABEL" == backport ]] || exit 0
+          elif [[ "$HAS_BACKPORT" != true ]]; then
+            [[ "$HAS_NO_BACKPORT" == true ]] && exit 0
+            # patch-level changes only, i.e. not breaking ones like `fix!:`
+            [[ "$TITLE" =~ ^(fix|perf)(\(.*\))?: ]] || exit 0
+          fi
+          branch=$(git branch -r --list 'origin/[0-9]*.[0-9]*.x' --format='%(refname:lstrip=3)' | sort -V | tail -n1)
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+      - name: Get the app’s bot user
+        id: bot
+        env:
+          SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          id=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
+          echo "name=${SLUG}[bot]" >> "$GITHUB_OUTPUT"
+          echo "email=${id}+${SLUG}[bot]@users.noreply.github.com" >> "$GITHUB_OUTPUT"
+      - uses: korthout/backport-action@v5.1.0
+        with:
+          github_token: ${{ steps.app-token.outputs.token }}
+          # commit as the app that opens the PR, so the commit is attributed to the PR’s author
+          git_committer_name: ${{ steps.bot.outputs.name }}
+          git_committer_email: ${{ steps.bot.outputs.email }}
+          target_branches: ${{ steps.auto.outputs.branch }}
+          # matches the exclusion in the “version branches” ruleset (which includes `*.*.x`)
+          branch_name: auto-backport-${pull_number}-${target_branch}
+          # keeps the conventional commit type first. release.yml relies on the “(backport #” part
+          pull_title: "${pull_title} (backport #${pull_number} to ${target_branch})"
+          merge_commits: skip
+          experimental: '{"conflict_resolution": "draft_commit_conflicts"}'
