@@ -4,7 +4,7 @@ import itertools
 import string
 from contextlib import suppress
 from operator import mul, truediv
-from types import ModuleType
+from types import Module Type, SimpleNamespace
 from typing import TYPE_CHECKING
 
 import numba
@@ -25,7 +25,8 @@ from scanpy._utils import (
 from scanpy._utils.random import (
     _LegacyRng,
     _rng_kwds,
-    ith_k_tuple,
+    _RNGIgraph,
+    ith_k_tuple,   
     random_k_tuples,
     random_str,
 )
@@ -355,3 +356,38 @@ def test_numba_thread_limit_none_is_noop() -> None:
     with _numba_thread_limit(None) as resolved:
         assert resolved is None
         assert numba.get_num_threads() == outer
+
+
+# First draws of `RandomState(0).tomaxint()` where C `long` has 64 bits (Linux, macOS)
+LP64_TOMAXINT_SEED_0 = [
+    5061911111874532631,
+    6596457591747962464,
+    5559510817026681213,
+    5025660263445216947,
+    3907525807317249897,
+]
+
+
+class _Win32RandomState(np.random.RandomState):
+    """`RandomState` whose `tomaxint` behaves as where C `long` has 32 bits (Windows)."""
+
+    def tomaxint(self, size=None) -> int:
+        return int(self._bit_generator.random_raw()) >> 1
+
+
+def test_rng_igraph_legacy_matches_lp64() -> None:
+    """Integer seeds give igraph the same bits on every platform (#4614)."""
+    rng = _RNGIgraph(_LegacyRng(0))
+    assert [rng.getrandbits(64) for _ in range(5)] == LP64_TOMAXINT_SEED_0
+
+
+def test_rng_igraph_legacy_32bit_long(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Where C `long` has 32 bits, igraph still gets the LP64 bits (#4614)."""
+    iinfo = np.iinfo
+
+    def iinfo_32bit_long(t):
+        return SimpleNamespace(bits=32) if t == "long" else iinfo(t)
+
+    monkeypatch.setattr(np, "iinfo", iinfo_32bit_long)
+    rng = _RNGIgraph(_LegacyRng(0, state=_Win32RandomState(0)))
+    assert [rng.getrandbits(64) for _ in range(5)] == LP64_TOMAXINT_SEED_0
