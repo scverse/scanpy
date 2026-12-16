@@ -53,7 +53,7 @@ dynamic = [ "version" ]
 dependencies = [
     "anndata>=0.12.14",
     "array-api-compat",
-    "fast-array-utils[accel,sparse]>=1.5",
+    "fast-array-utils[accel,sparse]>=1.7",
     "h5py>=3.12.1",
     "joblib",
     "natsort",

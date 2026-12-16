@@ -8,6 +8,7 @@ import numba
 import numpy as np
 import pandas as pd
 from anndata import AnnData
+from fast_array_utils.conv.scipy import sparse_indicator, to_csr
 from fast_array_utils.numba import njit
 from scipy import sparse
 from scverse_misc import Deprecation, deprecated_arg
@@ -38,6 +39,8 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
 
     from numpy.typing import NDArray
+
+    from .._compat import CSCBase
 
 if TYPE_CHECKING or find_spec("anndata.acc"):
     from anndata.acc import A, AdRef, GraphAcc, Idx2D, LayerAcc, MultiAcc
@@ -87,14 +90,15 @@ class Aggregate[ArrayT: np.ndarray | CSBase]:
     ) -> None:
         self.groupby = groupby
         self.mask = mask
-        self.indicator_matrix = sparse_indicator(groupby, mask=mask)
-        if isinstance(data, CSBase):
-            # TODO: Look into if this can be CSR and fast for dense
-            self.indicator_matrix = self.indicator_matrix.tocsr()
+        codes = groupby.codes if mask is None else np.where(mask, groupby.codes, -1)
+        # a CSC view: `@ dense` walks the observations in order, faster than CSR would
+        self.indicator_matrix = sparse_indicator(codes, len(groupby.categories)).T
+        if isinstance(data, CSBase):  # the sparse kernels want CSR
+            self.indicator_matrix = to_csr(self.indicator_matrix)
         self.data = data
 
     groupby: pd.Categorical
-    indicator_matrix: CSRBase | sparse.coo_array
+    indicator_matrix: CSRBase | CSCBase
     mask: NDArray[np.bool] | None
     data: ArrayT
 
@@ -200,7 +204,7 @@ class Aggregate[ArrayT: np.ndarray | CSBase]:
 
         group_counts = _group_counts(self.groupby, self.mask)
         if isinstance(self.data, np.ndarray):
-            mean_, var_ = mean_var_dense(self.indicator_matrix.tocsr(), self.data)
+            mean_, var_ = mean_var_dense(to_csr(self.indicator_matrix), self.data)
         else:
             mean_, var_ = (
                 mean_var_csr if isinstance(self.data, CSRBase) else mean_var_csc
@@ -798,16 +802,3 @@ def _kept_observations(
     """Boolean selector of observations that are assigned to a category and unmasked."""
     keep = categorical.codes >= 0
     return keep if mask is None else keep & mask
-
-
-def sparse_indicator(
-    categorical: pd.Categorical,
-    *,
-    mask: NDArray[np.bool] | None = None,
-) -> sparse.coo_array:
-    keep = _kept_observations(categorical, mask)
-    obs = np.flatnonzero(keep)
-    return sparse.coo_array(
-        (np.ones(obs.shape[0]), (categorical.codes[keep], obs)),
-        shape=(len(categorical.categories), len(categorical)),
-    )
