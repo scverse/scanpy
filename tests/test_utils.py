@@ -391,6 +391,3 @@ def test_rng_igraph_legacy_32bit_long(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(np, "iinfo", iinfo_32bit_long)
     rng = _RNGIgraph(_LegacyRng(0, state=_Win32RandomState(0)))
     assert [rng.getrandbits(64) for _ in range(5)] == LP64_TOMAXINT_SEED_0
-
-
-
