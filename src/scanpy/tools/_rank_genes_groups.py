@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 import numba
 import numpy as np
@@ -132,72 +132,32 @@ def _tiecorrect(rankvals: NDArray[np.number]) -> NDArray[np.float64]:
     return tc
 
 
-def _has_zero(data: NDArray[np.number]) -> bool:
-    """Whether ``data`` contains a zero (scanning in parallel and stopping early)."""
-    if data.size == 0:
-        return False
-    if (
-        not data.dtype.isnative
-        or data.dtype.kind not in "iuf"
-        or data.itemsize not in (4, 8)
-    ):
-        return bool((data == 0).any())  # dtypes outside numba’s fast kernels
-    n_blocks = min(numba.get_num_threads(), data.size)
-    return _has_zero_kernel(data, n_blocks=n_blocks)
-
-
-@njit
-def _has_zero_kernel(data: NDArray[np.number], *, n_blocks: int) -> bool:
-    found = np.zeros(n_blocks, dtype=np.bool)
-    size = data.shape[0]
-    for block in numba.prange(n_blocks):
-        for i in range(block * size // n_blocks, (block + 1) * size // n_blocks):
-            if data[i] == 0:
-                found[block] = True
-                break
-    return found.any()
-
-
-class _RankSums(NamedTuple):
-    """Output of :func:`_rank_sums_vs_rest`.
-
-    The groups are the selected groups, then a last one for the cells in none of them.
-    """
-
-    rank_sums: NDArray[np.float64]
-    """Rank sum per selected group and gene."""
-    value_sums: NDArray[np.float64] | None
-    """Sum of ``value_func`` of the stored values per group and gene, in row order."""
-    nnz: NDArray[np.int64]
-    """Number of nonzero values (after ``value_func``) per group and gene."""
-    codes: NDArray[np.integer]
-    """Each cell’s group."""
-    group_sizes: NDArray[np.int64]
-    """Number of cells per group."""
+def _to_csc(x: CSRBase) -> CSBase:
+    try:  # parallel, fast-array-utils >= 1.7
+        from fast_array_utils.conv.scipy import to_csc
+    except ImportError:
+        return x.tocsc()
+    return to_csc(x)
 
 
 def _rank_sums_vs_rest(
-    x: NDArray[np.number] | CSBase,
-    groups_masks_obs: NDArray[np.bool],
-    *,
-    value_func: Callable[[NDArray], NDArray] | None = None,
-) -> _RankSums | None:
-    """Sum of each gene’s ranks over all cells, per group, for CSR ``x``.
+    x: CSRBase, groups_masks_obs: NDArray[np.bool]
+) -> tuple[NDArray[np.float64], CSBase] | None:
+    """Sum of each gene’s ranks over all cells, per group, and ``x`` as CSC.
 
     Gives the same sums as ranking dense chunks with :func:`rankdata`: ranks are
     half-integers, so their float64 sums are exact in any order (below 2**52,
     i.e. up to about 9e7 cells).
-    With ``value_func``, the same pass also sums ``value_func`` of the stored values per group,
-    adding them in row order like :func:`scanpy.get.aggregate`.
-    Returns `None` for input it doesn’t handle (not CSR, other dtypes,
+    Returns `None` for input it doesn’t handle (other dtypes,
     duplicate entries, NaN or overlapping groups), which then takes the dense-chunk path.
     """
-    if not isinstance(x, CSRBase) or 0 in x.shape:
+    if 0 in x.shape:
         return None
-    data = x.data
-    if data.dtype.kind in "biu" and data.dtype.itemsize <= 4:
-        data = data.astype(np.float64)
-    elif data.dtype not in (np.float32, np.float64):
+    if x.dtype.kind in "biu" and x.dtype.itemsize <= 4:
+        convert = True
+    elif x.dtype in (np.float32, np.float64):
+        convert = False
+    else:
         return None
 
     n_cells, n_genes = x.shape
@@ -210,164 +170,70 @@ def _rank_sums_vs_rest(
     if (group_sizes[:n_groups] != groups_masks_obs.sum(axis=1)).any():
         return None  # overlapping masks (possible via `adata.uns[f"{groupby}_masks"]`)
 
-    n_threads = numba.get_num_threads()
-    # row chunks with about the same number of entries
-    bounds = np.searchsorted(x.indptr, np.linspace(0, x.nnz, n_threads + 1))
-    bounds[0], bounds[-1] = 0, n_cells
-    colptr, offsets, no_duplicates = _csr_transpose_offsets(
-        x.indptr, x.indices, n_genes, bounds.astype(np.int64)
-    )
-    if not no_duplicates:
-        return None
-    values = np.empty(colptr[-1], dtype=data.dtype)
-    value_groups = np.empty(colptr[-1], dtype=codes.dtype)
-    _csr_transpose(
-        x.indptr,
-        x.indices,
-        data,
-        codes=codes,
-        bounds=bounds,
-        offsets=offsets,
-        values=values,
-        value_groups=value_groups,
-    )
+    # each column lists its rows in increasing order
+    csc = _to_csc(x)
+    values = csc.data.astype(np.float64) if convert else csc.data
     # largest genes first, so threads get similar work
-    order = np.argsort(-np.diff(colptr), kind="stable")
+    order = np.argsort(-np.diff(csc.indptr), kind="stable")
     uint = np.uint32 if values.dtype == np.float32 else np.uint64
-    rank_sums, value_sums, nnz, no_nan = _rank_sums_by_group(
-        colptr,
+    rank_sums, ok = _rank_sums_by_group(
+        csc.indptr.astype(np.int64, copy=False),
+        csc.indices,
         values.view(uint),
-        value_groups,
-        values if value_func is None else value_func(values),
-        group_sizes,
-        order=order,
-        n_blocks=min(n_threads, n_genes),
-    )
-    if not no_nan:
-        return None
-    return _RankSums(
-        rank_sums[:n_groups],
-        None if value_func is None else value_sums,
-        nnz,
         codes,
         group_sizes,
+        order=order,
+        n_blocks=min(numba.get_num_threads(), n_genes),
     )
-
-
-@njit
-def _csr_transpose_offsets(
-    indptr: NDArray[np.integer],
-    indices: NDArray[np.integer],
-    n_cols: int,
-    bounds: NDArray[np.int64],
-) -> tuple[NDArray[np.int64], NDArray[np.int64], bool]:
-    """Column pointers of the transpose, and where each row chunk starts in each column.
-
-    The third return value is `False` if a row has a column more than once.
-    """
-    n_chunks = bounds.shape[0] - 1
-    offsets = np.zeros((n_chunks, n_cols), dtype=np.int64)
-    duplicate = np.zeros(n_chunks, dtype=np.bool)
-    for chunk in numba.prange(n_chunks):
-        last_row = np.full(n_cols, -1, dtype=np.int64)
-        for row in range(bounds[chunk], bounds[chunk + 1]):
-            for i in range(indptr[row], indptr[row + 1]):
-                col = indices[i]
-                if last_row[col] == row:
-                    duplicate[chunk] = True
-                last_row[col] = row
-                offsets[chunk, col] += 1
-    colptr = np.zeros(n_cols + 1, dtype=np.int64)
-    for chunk in range(n_chunks):
-        colptr[1:] += offsets[chunk]
-    colptr = np.cumsum(colptr)
-    pos = colptr[:-1].copy()
-    for chunk in range(n_chunks):
-        for col in range(n_cols):
-            count = offsets[chunk, col]
-            offsets[chunk, col] = pos[col]
-            pos[col] += count
-    return colptr, offsets, not duplicate.any()
-
-
-@njit
-def _csr_transpose(
-    indptr: NDArray[np.integer],
-    indices: NDArray[np.integer],
-    data: NDArray[np.floating],
-    *,
-    codes: NDArray[np.integer],
-    bounds: NDArray[np.int64],
-    offsets: NDArray[np.int64],
-    values: NDArray[np.floating],
-    value_groups: NDArray[np.integer],
-) -> None:
-    """Write each column’s values and the groups of their rows, in row order (counting sort)."""
-    for chunk in numba.prange(bounds.shape[0] - 1):
-        for row in range(bounds[chunk], bounds[chunk + 1]):
-            group = codes[row]
-            for i in range(indptr[row], indptr[row + 1]):
-                col = indices[i]
-                pos = offsets[chunk, col]
-                values[pos] = data[i]
-                value_groups[pos] = group
-                offsets[chunk, col] = pos + 1
+    return (rank_sums[:n_groups], csc) if ok else None
 
 
 @njit
 def _rank_sums_by_group(
-    colptr: NDArray[np.int64],
+    indptr: NDArray[np.int64],
+    indices: NDArray[np.integer],
     bits: NDArray[np.unsignedinteger],
-    value_groups: NDArray[np.integer],
-    sum_values: NDArray[np.floating],
+    codes: NDArray[np.integer],
     group_sizes: NDArray[np.int64],
     *,
     order: NDArray[np.intp],
     n_blocks: int,
-) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.int64], bool]:
-    """Per column, rank all cells (implicit zeros included) and sum the ranks per group.
+) -> tuple[NDArray[np.float64], bool]:
+    """Per CSC column, rank all cells (implicit zeros included) and sum the ranks per group.
 
-    ``bits`` are the stored floats viewed as unsigned integers.
-    Also sums ``sum_values`` per group (in row order) and counts its nonzero values per group.
+    ``bits`` are the stored floats viewed as unsigned integers, ``codes`` each row’s group.
     Each thread takes every ``n_blocks``-th column of ``order``.
-    The last return value is `False` if there is a NaN.
+    The last return value is `False` if there is a NaN or a duplicate entry.
     """
     n_groups = group_sizes.shape[0]
-    n_cols = colptr.shape[0] - 1
+    n_cols = indptr.shape[0] - 1
     rank_sums = np.zeros((n_groups, n_cols), dtype=np.float64)
-    value_sums = np.zeros((n_groups, n_cols), dtype=np.float64)
-    nnz = np.zeros((n_groups, n_cols), dtype=np.int64)
-    has_nan = np.zeros(n_blocks, dtype=np.bool)
+    bad = np.zeros(n_blocks, dtype=np.bool)
     for block in numba.prange(n_blocks):
-        size = colptr[order[block] + 1] - colptr[order[block]]
+        size = indptr[order[block] + 1] - indptr[order[block]]
         keys = np.empty((2, size), dtype=np.uint64)
-        groups = np.empty((2, size), dtype=value_groups.dtype)
+        groups = np.empty((2, size), dtype=codes.dtype)
         group_sums = np.empty(n_groups, dtype=np.float64)
         group_nnz = np.empty(n_groups, dtype=np.int64)
         for j in range(block, order.shape[0], n_blocks):
             col = order[j]
-            start, stop = colptr[col], colptr[col + 1]
-            group_sums[:] = 0
-            group_nnz[:] = 0
-            for i in range(start, stop):
-                group_sums[value_groups[i]] += sum_values[i]
-                group_nnz[value_groups[i]] += sum_values[i] != 0
-            value_sums[:, col] = group_sums
-            nnz[:, col] = group_nnz
-            has_nan[block] |= _rank_sums_column(
+            start, stop = indptr[col], indptr[col + 1]
+            bad[block] |= _rank_sums_column(
                 bits[start:stop],
-                value_groups[start:stop],
+                indices[start:stop],
+                codes,
                 group_sizes,
                 rank_sums[:, col],
                 (keys, groups, group_sums, group_nnz),
             )
-    return rank_sums, value_sums, nnz, not has_nan.any()
+    return rank_sums, not bad.any()
 
 
 @numba.njit(cache=True)  # noqa: TID251
 def _rank_sums_column(
     col_bits: NDArray[np.unsignedinteger],
-    col_groups: NDArray[np.integer],
+    col_rows: NDArray[np.integer],
+    codes: NDArray[np.integer],
     group_sizes: NDArray[np.int64],
     out: NDArray[np.float64],
     scratch: tuple[
@@ -376,10 +242,10 @@ def _rank_sums_column(
 ) -> bool:
     """Rank one column’s stored values among all cells and write the rank sums per group.
 
-    ``col_bits`` are float32 or float64 values viewed as unsigned integers.
-    ``scratch`` holds ``(2, n)`` key and group buffers and per-group buffers;
-    afterwards the last one holds the number of nonzero values per group.
-    Returns whether there is a NaN.
+    ``col_bits`` are float32 or float64 values viewed as unsigned integers,
+    ``col_rows`` their rows in increasing order.
+    ``scratch`` holds ``(2, n)`` key and group buffers and per-group buffers.
+    Returns whether there is a NaN or a duplicate row.
     """
     keys, groups, group_sums, group_nnz = scratch
     if col_bits.itemsize == 4:
@@ -390,20 +256,22 @@ def _rank_sums_column(
     all_ones = (sign << np.uint64(1)) - np.uint64(1)
     group_sums[:] = 0
     group_nnz[:] = 0
-    has_nan = False
+    bad = False
     n = n_neg = 0
     for i in range(col_bits.shape[0]):
+        bad |= i > 0 and col_rows[i] == col_rows[i - 1]
         v = np.uint64(col_bits[i])
         magnitude = v & ~sign & all_ones
         if magnitude == 0:  # 0.0 and -0.0 rank with the implicit zeros
             continue
-        has_nan |= magnitude > inf_bits
+        bad |= magnitude > inf_bits
         is_neg = v & sign != 0
         n_neg += is_neg
         # flip so that the unsigned order is the float order
         keys[0, n] = v ^ all_ones if is_neg else v ^ sign
-        groups[0, n] = col_groups[i]
-        group_nnz[col_groups[i]] += 1
+        group = codes[col_rows[i]]
+        groups[0, n] = group
+        group_nnz[group] += 1
         n += 1
     _radix_sort(keys[0], groups[0], n, keys[1], groups[1])
     n_zeros = group_sizes.sum() - n
@@ -421,7 +289,7 @@ def _rank_sums_column(
     zero_rank = n_neg + (n_zeros + 1) / 2.0
     for g in range(group_sums.shape[0]):
         out[g] = group_sums[g] + (group_sizes[g] - group_nnz[g]) * zero_rank
-    return has_nan
+    return bad
 
 
 @numba.njit(cache=True)  # noqa: TID251
@@ -752,12 +620,16 @@ class _RankGenes:
             x = np.asarray(x)
 
         # for correct getnnz calculation
-        if isinstance(x, CSBase) and _has_zero(x.data):
+        if isinstance(x, CSBase) and (x.data == 0).any():
             x.eliminate_zeros()
         return adata_comp, x
 
     def _basic_stats(
-        self, *, exponentiate_values: bool = False, need_var: bool = False
+        self,
+        *,
+        exponentiate_values: bool = False,
+        need_var: bool = False,
+        x: NDArray[np.number] | CSBase | None = None,
     ) -> None:
         """Populate per-group stats, and (in vs_rest mode) rest-group stats.
 
@@ -768,11 +640,9 @@ class _RankGenes:
         Chan-combine of all other groups — a sum of non-negative terms, hence
         free of catastrophic cancellation for any group sizes.
         """
-        x = (
-            _apply_expm1_preserving_sparsity(self.X, self.expm1_func)
-            if exponentiate_values
-            else self.X
-        )
+        x = self.X if x is None else x
+        if exponentiate_values:
+            x = _apply_expm1_preserving_sparsity(x, self.expm1_func)
         if self.ireference is None:
             self._stats_vs_rest(x, need_var=need_var)
         else:
@@ -949,42 +819,6 @@ class _RankGenes:
 
             yield group_index, scores, pvals
 
-    def _rank_sums_and_stats(
-        self, *, exponentiate_values: bool
-    ) -> NDArray[np.float64] | None:
-        """Rank sums vs rest from :func:`_rank_sums_vs_rest`, or `None` if it doesn’t apply.
-
-        For float data, the same pass gives the group sums and nonzero counts
-        that :meth:`_stats_vs_rest` gets from :func:`~scanpy.get.aggregate`
-        (with the same additions in the same order), so it also sets the basic stats.
-        """
-        float_data = isinstance(self.X, CSRBase) and self.X.dtype in (
-            np.float32,
-            np.float64,
-        )
-        value_func = None
-        if float_data:
-            value_func = self.expm1_func if exponentiate_values else np.asarray
-        res = _rank_sums_vs_rest(self.X, self.groups_masks_obs, value_func=value_func)
-        if res is None:
-            return None
-        k = self.groups_masks_obs.shape[0]
-        sel = pd.Index(self.groups_order).get_indexer(self.group_col)
-        if res.value_sums is not None and np.array_equal(
-            res.codes, np.where(sel >= 0, sel, k)
-        ):
-            counts = res.group_sizes
-            mean = np.zeros_like(res.value_sums)
-            np.divide(
-                res.value_sums, counts[:, None], out=mean, where=counts[:, None] > 0
-            )
-            nnz = res.nnz.astype(np.float64) if self.comp_pts else None
-            self.means = mean[:k]
-            self.vars = None
-            self.pts = nnz[:k] / counts[:k, None] if self.comp_pts else None
-            self._derive_rest_stats(counts, mean, None, nnz, k, need_var=False)
-        return res.rank_sums
-
     def wilcoxon(
         self, *, tie_correct: bool, rank_sums: NDArray[np.float64] | None = None
     ) -> Generator[_TestResult]:
@@ -1155,18 +989,27 @@ class _RankGenes:
             generate_test_results = self.illico(tie_correct=tie_correct)
             self._basic_stats(exponentiate_values=not mean_in_log_space)
         elif method == "wilcoxon":
-            rank_sums = (
-                None
-                if tie_correct or self.ireference is not None
-                else self._rank_sums_and_stats(
-                    exponentiate_values=not mean_in_log_space
-                )
-            )
+            res = None
+            if (
+                not tie_correct
+                and self.ireference is None
+                and isinstance(self.X, CSRBase)
+            ):
+                res = _rank_sums_vs_rest(self.X, self.groups_masks_obs)
+            rank_sums, x_csc = (None, None) if res is None else res
+            del res
             generate_test_results = self.wilcoxon(
                 tie_correct=tie_correct, rank_sums=rank_sums
             )
-            if self.means is None:
-                self._basic_stats(exponentiate_values=not mean_in_log_space)
+            exponentiate = not mean_in_log_space
+            if x_csc is not None and exponentiate:
+                # `x_csc` is our own copy
+                x_csc.data = self.expm1_func(x_csc.data)
+                exponentiate = False
+            # `aggregate` adds each group’s rows in the same order for CSC as for CSR,
+            # and its CSC kernel runs in parallel over genes
+            self._basic_stats(exponentiate_values=exponentiate, x=x_csc)
+            del x_csc
         elif method == "logreg":
             generate_test_results = self.logreg(**kwds)
 

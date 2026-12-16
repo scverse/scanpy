@@ -326,7 +326,6 @@ def test_wilcoxon_csr_matches_dense_chunks(
 ) -> None:
     """CSR rank sums give the same output as ranking dense chunks, and leave X unchanged.
 
-    For float data, the same pass gives the group means, instead of `aggregate`.
     Duplicate entries and NaN take the dense-chunk path.
     """
     pbmc = pbmc68k_reduced()
@@ -381,7 +380,7 @@ def test_wilcoxon_csr_matches_dense_chunks(
     agg = mocker.spy(_rank_genes_groups._RankGenes, "_aggregate_group_stats")
     fast = run()
     assert ranks.call_count == (data in {"duplicate", "nan"})
-    assert agg.call_count == (data in {"int", "duplicate", "nan"})
+    assert agg.call_count == 1
     mocker.patch.object(_rank_genes_groups, "_rank_sums_vs_rest", return_value=None)
     expected = run()
     assert ranks.call_count == 1 + (data in {"duplicate", "nan"})
