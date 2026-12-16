@@ -4,7 +4,7 @@ import itertools
 import string
 from contextlib import suppress
 from operator import mul, truediv
-from types import Module Type, SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING
 
 import numba
@@ -26,7 +26,7 @@ from scanpy._utils.random import (
     _LegacyRng,
     _rng_kwds,
     _RNGIgraph,
-    ith_k_tuple,   
+    ith_k_tuple,
     random_k_tuples,
     random_str,
 )
@@ -391,3 +391,4 @@ def test_rng_igraph_legacy_32bit_long(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(np, "iinfo", iinfo_32bit_long)
     rng = _RNGIgraph(_LegacyRng(0, state=_Win32RandomState(0)))
     assert [rng.getrandbits(64) for _ in range(5)] == LP64_TOMAXINT_SEED_0
+
