@@ -219,8 +219,7 @@ def _rank_sums_by_group(
             col = order[j]
             start, stop = indptr[col], indptr[col + 1]
             bad[block] |= _rank_sums_column(
-                bits[start:stop],
-                indices[start:stop],
+                (bits[start:stop], indices[start:stop]),
                 codes,
                 group_sizes,
                 rank_sums[:, col],
@@ -231,8 +230,7 @@ def _rank_sums_by_group(
 
 @numba.njit(cache=True)  # noqa: TID251
 def _rank_sums_column(
-    col_bits: NDArray[np.unsignedinteger],
-    col_rows: NDArray[np.integer],
+    column: tuple[NDArray[np.unsignedinteger], NDArray[np.integer]],
     codes: NDArray[np.integer],
     group_sizes: NDArray[np.int64],
     out: NDArray[np.float64],
@@ -242,11 +240,12 @@ def _rank_sums_column(
 ) -> bool:
     """Rank one column’s stored values among all cells and write the rank sums per group.
 
-    ``col_bits`` are float32 or float64 values viewed as unsigned integers,
-    ``col_rows`` their rows in increasing order.
+    ``column`` holds ``(col_bits, col_rows)``: float32 or float64 values viewed
+    as unsigned integers, and their rows in increasing order.
     ``scratch`` holds ``(2, n)`` key and group buffers and per-group buffers.
     Returns whether there is a NaN or a duplicate row.
     """
+    col_bits, col_rows = column
     keys, groups, group_sums, group_nnz = scratch
     if col_bits.itemsize == 4:
         inf_bits = np.uint64(0x7F80_0000)
