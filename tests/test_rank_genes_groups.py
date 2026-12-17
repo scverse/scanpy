@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 from contextlib import nullcontext
 from functools import partial
 from typing import TYPE_CHECKING, TypedDict, cast
@@ -17,7 +18,7 @@ from scanpy._compat import CSBase
 from scanpy._utils import select_groups
 from scanpy._utils.random import _LegacyRng
 from scanpy.get import rank_genes_groups_df
-from scanpy.tools import rank_genes_groups
+from scanpy.tools import _rank_genes_groups, rank_genes_groups
 from scanpy.tools._rank_genes_groups import _illico_results_to_iter, _RankGenes
 from testing.scanpy._helpers import random_mask
 from testing.scanpy._helpers.data import pbmc68k_reduced
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
 
     from numpy.lib.npyio import NpzFile
     from numpy.typing import NDArray
+    from pytest_mock import MockerFixture
 
 # We test results for a simple generic example
 # Tests are conducted for sparse and non-sparse AnnData objects.
@@ -306,6 +308,101 @@ def test_wilcoxon_huge_data(monkeypatch: pytest.MonkeyPatch) -> None:
     adata = pbmc68k_reduced()
     monkeypatch.setattr(sc.tl._rank_genes_groups, "_CONST_MAX_SIZE", max_size)
     rank_genes_groups(adata, groupby="bulk_labels", method="wilcoxon")
+
+
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+@pytest.mark.parametrize("mean_in_log_space", [True, False], ids=["log", "exp"])
+@pytest.mark.parametrize("groups", ["all", ["CD14+ Monocyte", "Dendritic"]])
+@pytest.mark.parametrize(
+    "data",
+    ["raw", "scaled", "base2", "int", "unsorted", "duplicate", "nan", "underflow"],
+)
+def test_wilcoxon_csr_matches_dense_chunks(
+    mocker: MockerFixture,
+    data: str,
+    groups: Literal["all"] | list[str],
+    *,
+    mean_in_log_space: bool,
+) -> None:
+    """CSR rank sums give the same output as ranking dense chunks, and leave X unchanged.
+
+    Duplicate entries and NaN take the dense-chunk path.
+    """
+    pbmc = pbmc68k_reduced()
+    # without `.raw`, so the matrix we set is the one ranked
+    if data == "scaled":  # has negative values
+        x = type(pbmc.raw.X)(pbmc.X)
+        pbmc = AnnData(x, obs=pbmc.obs, var=pbmc.var)
+    else:
+        x = pbmc.raw.X.copy()
+        pbmc = AnnData(x, obs=pbmc.obs, var=pbmc.raw.var)
+    assert (x.min() < 0) == (data == "scaled")
+    match data:
+        case "int":
+            x.data = np.ceil(x.data).astype(np.int32)
+        case "unsorted":  # reverse each row; `has_canonical_format` stays True
+            for start, stop in itertools.pairwise(x.indptr):
+                x.indices[start:stop] = x.indices[start:stop][::-1]
+                x.data[start:stop] = x.data[start:stop][::-1]
+        case "duplicate":  # repeat the first entry; `has_canonical_format` stays True
+            x.indptr[1:] += 1
+            x.indices = np.insert(x.indices, 0, x.indices[0])
+            x.data = np.insert(x.data, 0, x.data[0])
+        case "nan":
+            x.data[5] = np.nan
+        case "base2":
+            pbmc.uns["log1p"] = {"base": 2}
+        case "underflow":  # values whose `expm1` is 0 don’t count for `pts`
+            x.data = x.data.astype(np.float64)
+            x.data[::7] = 5e-324
+            pbmc.uns["log1p"] = {"base": 1.5}
+    pbmc.X = x
+
+    def run() -> dict[str, Any]:
+        adata = pbmc.copy()
+        x_before = adata.X.copy()
+        rank_genes_groups(
+            adata,
+            "bulk_labels",
+            groups=groups,
+            method="wilcoxon",
+            n_genes=None,
+            pts=True,
+            mean_in_log_space=mean_in_log_space,
+        )
+        for attr in ["indptr", "indices", "data"]:
+            np.testing.assert_array_equal(
+                getattr(adata.X, attr), getattr(x_before, attr)
+            )
+        return adata.uns["rank_genes_groups"]
+
+    ranks = mocker.spy(_rank_genes_groups, "_ranks")
+    agg = mocker.spy(_rank_genes_groups._RankGenes, "_aggregate_group_stats")
+    fast = run()
+    assert ranks.call_count == (data in {"duplicate", "nan"})
+    assert agg.call_count == 1
+    mocker.patch.object(_rank_genes_groups, "_rank_sums_vs_rest", return_value=None)
+    expected = run()
+    assert ranks.call_count == 1 + (data in {"duplicate", "nan"})
+
+    for key in ["names", "scores", "pvals", "pvals_adj", "logfoldchanges"]:
+        for group in expected[key].dtype.names:
+            np.testing.assert_array_equal(fast[key][group], expected[key][group])
+    for key in ["pts", "pts_rest"]:
+        pd.testing.assert_frame_equal(fast[key], expected[key], check_exact=True)
+
+
+def test_wilcoxon_overlapping_group_masks(mocker: MockerFixture) -> None:
+    """Overlapping masks from `uns[f"{groupby}_masks"]` take the dense-chunk path."""
+    pbmc = pbmc68k_reduced()
+    pbmc = AnnData(pbmc.raw.X, obs=pbmc.obs, var=pbmc.raw.var)
+    cats = pbmc.obs["bulk_labels"].cat.categories
+    masks = np.stack([pbmc.obs["bulk_labels"].to_numpy() == c for c in cats])
+    masks[0] |= masks[1]
+    pbmc.uns["bulk_labels_masks"] = masks
+    ranks = mocker.spy(_rank_genes_groups, "_ranks")
+    rank_genes_groups(pbmc, "bulk_labels", method="wilcoxon")
+    assert ranks.call_count == 1
 
 
 @pytest.mark.parametrize(
