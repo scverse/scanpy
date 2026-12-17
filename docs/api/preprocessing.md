@@ -82,9 +82,32 @@ Also see {ref}`data integration tools <data-integration>` and external {ref}`ext
 .. autosummary::
    :nosignatures:
    :toctree: generated/
+   :template: function-dual
 
    pp.bbknn
    pp.neighbors
+```
+
+```{eval-rst}
+.. module:: scanpy.neighbors.search
+.. module:: scanpy.neighbors.refine
+.. currentmodule:: scanpy
+```
+
+With {attr}`~scanpy.Preset.ScanpyV2Preview`, both take a `search` that finds each observation’s neighbors
+and a `refine` that derives connectivities from their distances:
+
+```{eval-rst}
+.. autosummary::
+   :nosignatures:
+   :toctree: generated/
+
+   neighbors.search.sklearn
+   neighbors.refine.binary
+   neighbors.refine.umap
+   neighbors.refine.gauss
+   neighbors.refine.phenograph
+   neighbors.refine.seurat
 ```
 
 ## Output types

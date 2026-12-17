@@ -194,6 +194,9 @@ class Preset(enum.StrEnum):
 
     - change all functions using `igraph` to no longer create duplicate edges,
       slightly changing community detection and modularity scores.
+    - replace :func:`~scanpy.pp.neighbors` and :func:`~scanpy.pp.bbknn` with new functions
+      that take a `search` and a `refine`, see their documentation.
+      :func:`~scanpy.tl.umap` then derives its graph from the neighbors’ distances.
     - :meth:`~anndata.acc.AdAcc.resolve` strings passed to parameters that used to take
       column or key names (e.g. `groupby`), so `'obs.x'` instead of `'x'`.
       Deprecated parameters keep taking names.

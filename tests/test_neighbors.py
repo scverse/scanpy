@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 
 import anndata
@@ -7,11 +8,13 @@ import numpy as np
 import pytest
 from anndata import AnnData
 from scipy import sparse
-from sklearn.neighbors import KNeighborsTransformer
+from sklearn.metrics import pairwise_distances
+from sklearn.neighbors import KNeighborsTransformer, RadiusNeighborsTransformer
 
 import scanpy as sc
 from scanpy import Neighbors
 from scanpy._compat import CSBase
+from scanpy.neighbors import refine, search
 from scanpy.neighbors._common import (
     _get_indices_distances_from_rect_matrix,
     _get_indices_distances_from_sparse_matrix,
@@ -27,6 +30,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
     from scanpy.get._types import RepAcc
+    from scanpy.neighbors._types import _Method
 
 if TYPE_CHECKING or hasattr(anndata, "acc"):
     from anndata.acc import A
@@ -346,21 +350,11 @@ def test_use_stored(
 
 
 @needs.anndata_acc
-@pytest.mark.parametrize(
-    "preset",
-    [
-        sc.Preset.ScanpyV1,
-        # only the v2 preset needs the full extra, see `Preset.check`
-        pytest.param(sc.Preset.ScanpyV2Preview, marks=needs.scanpy2),
-    ],
-)
-def test_use_rep_str_is_legacy(
-    subtests: pytest.Subtests, adata_pca: AnnData, preset: sc.Preset
-) -> None:
-    """A deprecated `use_rep` string is an `.obsm` key under every preset."""
+def test_use_rep_str_is_legacy(subtests: pytest.Subtests, adata_pca: AnnData) -> None:
+    """A deprecated `use_rep` string is an `.obsm` key."""
     expected = adata_pca.copy()
     sc.pp.neighbors(expected, use=A.obsm["X_pca"])
-    with subtests.test("obsm key"), sc.settings.override(preset=preset):
+    with subtests.test("obsm key"):
         with pytest.warns(FutureWarning, match=r"argument use_rep is deprecated"):
             sc.pp.neighbors(adata_pca, use_rep="X_pca")
         np.testing.assert_allclose(
@@ -368,7 +362,6 @@ def test_use_rep_str_is_legacy(
         )
     with (
         subtests.test("acc spec rejected"),
-        sc.settings.override(preset=preset),
         pytest.warns(FutureWarning, match=r"argument use_rep is deprecated"),
         pytest.raises(ValueError, match=r"Did not find obsm\.X_pca"),
     ):
@@ -498,3 +491,241 @@ def test_indices_distances_rect_matrix_padded() -> None:
 
     np.testing.assert_array_equal(indices, [[2, 0], [2, 3], [3, 0]])
     np.testing.assert_array_equal(distances, [[1, 2], [1, 2], [1, 4]])
+
+
+@needs.scanpy2
+@pytest.mark.parametrize(
+    ("refine", "method"),
+    [("umap", "umap"), ("gauss", "gauss"), ("phenograph", "jaccard")],
+)
+def test_v2_matches_v1(refine: str, method: _Method) -> None:
+    """V2 `n_neighbors` excludes the observation itself; the graphs are the same."""
+    adata = pbmc68k_reduced()
+    v1 = sc.pp.neighbors(adata, 16, transformer="sklearn", method=method, out=True)
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        v2 = sc.pp.neighbors(
+            adata, use="obsm.X_pca", search=search.sklearn(15), refine=refine, out=True
+        )
+    for old, new in zip(v1, v2, strict=True):
+        np.testing.assert_allclose(old.toarray(), new.toarray(), atol=1e-6)
+
+
+@needs.scanpy2
+def test_v2_variable_degree() -> None:
+    """`search` may find any number of neighbors, and `refine` may be a callable."""
+    adata = pbmc68k_reduced()
+    d = pairwise_distances(adata.obsm["X_pca"])
+    radius = np.median(np.sort(d, axis=1)[:, 10])
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        res = sc.pp.neighbors(
+            adata,
+            use="obsm.X_pca",
+            search=RadiusNeighborsTransformer(radius=radius),
+            refine=lambda d: d.copy(),
+            out=True,
+        )
+    n_found = np.diff(res.distances.indptr)
+    np.testing.assert_array_equal(n_found, (d <= radius).sum(axis=1) - 1)
+    assert len(np.unique(n_found)) > 1
+    assert not res.distances.diagonal().any()
+    np.testing.assert_array_equal(res.connectivities.toarray(), res.distances.toarray())
+
+
+@needs.scanpy2
+def test_v2_distances() -> None:
+    """Precomputed `distances` give the same graphs as the search they came from."""
+    adata = pbmc68k_reduced()
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        expected = sc.pp.neighbors(adata, use="obsm.X_pca", out=True)
+        actual = sc.pp.neighbors(adata, distances=expected.distances, out=True)
+        dense = sc.pp.neighbors(
+            adata, distances=expected.distances.toarray(), refine=None, out=True
+        )
+    for e, a in zip(expected, actual, strict=True):
+        np.testing.assert_array_equal(e.toarray(), a.toarray())
+    # every off-diagonal entry of dense distances is a neighbor
+    np.testing.assert_array_equal(np.diff(dense.distances.indptr), adata.n_obs - 1)
+
+
+@needs.scanpy2
+def test_v2_seurat() -> None:
+    """Neighbor sets are the k neighbors plus the observation itself; Jaccard; pruned below 1/15."""
+    adata = pbmc68k_reduced()
+    k = 10
+    x = adata.obsm["X_pca"]
+    idx = KNeighborsTransformer().fit(x).kneighbors(x, k + 1, return_distance=False)
+    sets = sparse.csr_array(  # noqa: TID251
+        (np.ones(idx.size), idx.ravel(), np.arange(0, idx.size + 1, k + 1)),
+        shape=(adata.n_obs,) * 2,
+    )
+    shared = (sets @ sets.T).toarray()
+    expected = shared / (2 * (k + 1) - shared)
+    expected[expected < 1 / 15] = 0
+    np.fill_diagonal(expected, 0)
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        res = sc.pp.neighbors(
+            adata, use="obsm.X_pca", search=search.sklearn(k), refine="seurat", out=True
+        )
+    np.testing.assert_allclose(res.connectivities.toarray(), expected, rtol=1e-6)
+
+
+@needs.scanpy2
+def test_v2_binary() -> None:
+    """Each kNN edge, in either direction, has weight 1."""
+    adata = pbmc68k_reduced()
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        res = sc.pp.neighbors(adata, use="obsm.X_pca", refine="binary", out=True)
+    edges = res.distances.toarray() > 0
+    np.testing.assert_array_equal(res.connectivities.toarray(), edges | edges.T)
+
+
+def test_pp_dir() -> None:
+    """`pp.neighbors` and `pp.bbknn` are chosen by preset on access, and still listed."""
+    assert {"bbknn", "neighbors"} <= set(dir(sc.pp))
+
+
+@needs.scanpy2
+def test_v2_no_zero_weights() -> None:
+    """Connectivities that are 0 as float32 aren’t stored, as in umap-learn."""
+    x = pbmc68k_reduced().obsm["X_pca"]
+    adata = AnnData(np.concatenate([x[:50]] * 4 + [x[50:200]]))  # with duplicates
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        binary, umap = (
+            sc.pp.neighbors(
+                adata, use="X", search=search.sklearn(5), refine=refine, out=True
+            )
+            for refine in ["binary", "umap"]
+        )
+    assert umap.connectivities.data.all()
+    assert umap.connectivities.nnz < binary.connectivities.nnz
+    np.testing.assert_array_equal(np.diff(umap.distances.indptr), 5)
+
+
+@needs.scanpy2
+def test_v2_refine_none() -> None:
+    """`refine=None` skips refining: only the kNN distances are written."""
+    adata = pbmc68k_reduced()
+    del adata.obsp["connectivities"], adata.obsp["distances"]
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        sc.pp.neighbors(adata, use="obsm.X_pca", refine=None)
+    assert set(adata.obsp) == {"distances"}
+    assert "connectivities_key" not in adata.uns["neighbors"]
+
+
+@needs.scanpy2
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        dict(local_connectivity=2.5, set_op_mix_ratio=0.3),
+        dict(apply_set_operations=False),
+    ],
+)
+def test_v2_umap_options(kwargs: dict[str, object]) -> None:
+    """The options are those of `umap.umap_.fuzzy_simplicial_set`."""
+    from umap.umap_ import fuzzy_simplicial_set
+
+    x = pbmc68k_reduced().obsm["X_pca"]
+    k = 15
+    dist, idx = KNeighborsTransformer().fit(x).kneighbors(x, k + 1)
+    dist[:, 0] = 0  # the observation itself
+    expected = fuzzy_simplicial_set(
+        x, k + 1, None, "euclidean", knn_indices=idx, knn_dists=dist, **kwargs
+    )[0].toarray()
+    np.fill_diagonal(expected, 0)
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        res = sc.pp.neighbors(
+            AnnData(x),
+            use="X",
+            search=search.sklearn(k),
+            refine=partial(refine.umap, **kwargs),
+            out=True,
+        )
+    np.testing.assert_allclose(res.connectivities.toarray(), expected, atol=1e-5)
+
+
+@needs.scanpy2
+def test_v2_phenograph_symmetrize() -> None:
+    """Both directions of an edge are averaged or multiplied, or kept directed."""
+    adata = pbmc68k_reduced()
+    graphs = {}
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        for symmetrize in ["mean", "product", None]:
+            graphs[symmetrize] = sc.pp.neighbors(
+                adata,
+                use="obsm.X_pca",
+                refine=partial(refine.phenograph, symmetrize=symmetrize),
+                out=True,
+            )
+    directed = graphs[None].connectivities.toarray()
+    assert not directed[graphs[None].distances.toarray() == 0].any()
+    assert (directed != directed.T).any()
+    np.testing.assert_allclose(
+        graphs["mean"].connectivities.toarray(), (directed + directed.T) / 2, rtol=1e-6
+    )
+    np.testing.assert_allclose(
+        graphs["product"].connectivities.toarray(), directed * directed.T, rtol=1e-6
+    )
+
+
+@needs.scanpy2
+def test_v2_settings_in_uns(tmp_path: Path) -> None:
+    """The settings of `search` and of a partial `refine` are stored in `.uns`."""
+    adata = pbmc68k_reduced()
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        sc.pp.neighbors(
+            adata,
+            use="obsm.X_pca",
+            search=search.sklearn(10, metric="cosine"),
+            refine=partial(refine.umap, local_connectivity=2),
+        )
+    params = adata.uns["neighbors"]["params"]
+    assert params["search"] == "sklearn.neighbors._graph.KNeighborsTransformer"
+    assert params["search_params"]["n_neighbors"] == 10
+    assert params["metric"] == params["search_params"]["metric"] == "cosine"
+    assert params["refine"] == "umap"
+    assert params["refine_params"] == dict(local_connectivity=2)
+    adata.write_h5ad(tmp_path / "adata.h5ad")
+
+
+@needs.scanpy2
+@pytest.mark.parametrize(
+    ("kwargs", "error", "pattern"),
+    [
+        pytest.param({}, TypeError, r"Pass `use`", id="no_use"),
+        pytest.param(
+            dict(use="obsm.X_pca", search="nope"),
+            ValueError,
+            r"`search` needs to be one of",
+            id="search",
+        ),
+        pytest.param(
+            dict(use="obsm.X_pca", refine="nope"),
+            ValueError,
+            r"`refine` needs to be one of",
+            id="refine",
+        ),
+        pytest.param(
+            dict(use="obsm.X_pca", refine=partial(refine.phenograph, symmetrize="x")),
+            ValueError,
+            r"`symmetrize` needs to be",
+            id="symmetrize",
+        ),
+        pytest.param(
+            dict(use="obsm.X_pca", distances=np.zeros((700, 700))),
+            TypeError,
+            r"can’t be passed if `distances` are given",
+            id="use_and_distances",
+        ),
+        pytest.param(
+            dict(distances=np.zeros((3, 3))),
+            ValueError,
+            r"`distances` need to have shape \(700, 700\)",
+            id="distances_shape",
+        ),
+    ],
+)
+def test_v2_errors(kwargs: dict, error: type[Exception], pattern: str) -> None:
+    adata = pbmc68k_reduced()
+    sc.settings.preset = sc.Preset.ScanpyV2Preview
+    with pytest.raises(error, match=pattern):
+        sc.pp.neighbors(adata, **kwargs)
