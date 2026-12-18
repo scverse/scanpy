@@ -383,7 +383,8 @@ def _diffmap_keys(
 ) -> _EmbeddingKeys | None:
     """Where `tl.diffmap` wrote, given the `out` it was called with (`None` for the default)."""
     if diffmap is None:
-        return _existing_preset_keys(adata, "diffmap")
+        keys = _existing_preset_keys(adata, "diffmap")
+        return keys if keys is not None and keys.uns in adata.uns else None
     key = _dest_key(_dest(_resolve_obs(diffmap)))
     return _EmbeddingKeys(key, key)
 
