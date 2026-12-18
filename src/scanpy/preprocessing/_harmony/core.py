@@ -5,7 +5,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
-from scipy import sparse
+from fast_array_utils.conv.scipy import sparse_indicator
 from sklearn.cluster import KMeans, kmeans_plusplus
 from tqdm.auto import tqdm
 
@@ -648,13 +648,9 @@ def _seed_afkmc2(
 
 def _lloyd_spherical(z_norm: np.ndarray, y: np.ndarray, steps: int) -> np.ndarray:
     """Hard spherical k-means steps: assign each cell to its most similar centroid, re-normalise the sums."""
-    cells = np.arange(z_norm.shape[0])
     for _ in range(steps):
         labels = np.argmax(z_norm @ y.T, axis=1)
-        onehot = sparse.csr_matrix(  # noqa: TID251
-            (np.ones(cells.size, dtype=z_norm.dtype), (labels, cells)),
-            shape=(y.shape[0], cells.size),
-        )
+        onehot = sparse_indicator(labels, y.shape[0], dtype=z_norm.dtype).T  # CSC view
         sums = np.asarray(onehot @ z_norm)
         # empty clusters keep their centroid
         y = np.where(
@@ -702,13 +698,8 @@ def _correction_weights(
     n_joint, n_batches = levels.shape[0], int(n_levels.sum())
     if by_joint:
         s_joint, o_joint = _joint_stats(x, r, joint, joint_order, n_joint, N_CHUNKS)
-        fold = sparse.csr_matrix(  # noqa: TID251
-            (
-                np.ones(levels.size),
-                (levels.ravel(), np.repeat(np.arange(n_joint), levels.shape[1])),
-            ),
-            shape=(n_batches, n_joint),
-        )
+        # each joint category has one level per covariate: the sum of the per-covariate indicators
+        fold = sum(sparse_indicator(c, n_batches) for c in levels.T).T
         s = (fold @ s_joint.reshape(n_joint, -1).astype(np.float64)).reshape(
             n_batches, *s_joint.shape[1:]
         )
