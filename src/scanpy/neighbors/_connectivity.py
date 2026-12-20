@@ -7,6 +7,7 @@ from numpy.typing import NDArray
 from scipy import sparse
 
 from .._compat import CSRBase
+from .._settings import settings
 from ._common import (
     _get_indices_distances_from_dense_matrix,
     _get_indices_distances_from_sparse_matrix,
@@ -153,8 +154,10 @@ def umap(
         knn_dists=np.ascontiguousarray(knn_dists),
         set_op_mix_ratio=set_op_mix_ratio,
         local_connectivity=local_connectivity,
-        # with precomputed kNNs, this only selects a faster kernel with identical results
-        **_umap_layout_kw(compatibility_layout=False),
+        # umap-learn ≥0.6.1’s kernels differ slightly, so match `tl.umap`’s default layout
+        **_umap_layout_kw(
+            compatibility_layout=settings.preset.umap.compatibility_layout
+        ),
     )
 
     return connectivities.tocsr()

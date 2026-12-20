@@ -241,7 +241,9 @@ class Ingest:
         random_state = params.get("random_state", 0)
         return _LegacyRng(random_state)
 
-    def _init_umap(self, adata: AnnData, keys: _EmbeddingKeys) -> None:
+    def _init_umap(
+        self, adata: AnnData, keys: _EmbeddingKeys, neighbors_key: str
+    ) -> None:
         from umap import UMAP
 
         from ._umap import _resolve_compatibility_layout, _umap_layout_kw
@@ -267,6 +269,10 @@ class Ingest:
         self._umap._validate_parameters()
 
         self._umap.embedding_ = adata.obsm[keys.obsm]
+        # since umap-learn 0.6.1, `UMAP.transform` needs this for its shape
+        neighbors = NeighborsView(adata, neighbors_key)
+        graph = "connectivities" if "connectivities" in neighbors else "distances"
+        self._umap.graph_ = neighbors[graph]
         self._umap._sparse_data = isinstance(self._rep, CSBase)
         self._umap._small_data = self._rep.shape[0] < 4096
         self._umap._metric_kwds = self._metric_kwds
@@ -393,7 +399,7 @@ class Ingest:
             raise ValueError(msg)
 
         if keys := _existing_preset_keys(adata, "umap"):
-            self._init_umap(adata, keys)
+            self._init_umap(adata, keys, neighbors_key)
 
         self._obsm = None
         self._obs = None
