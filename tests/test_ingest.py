@@ -180,20 +180,15 @@ def test_neighbors_defaults(adatas, n):
 
 # https://github.com/lmcinnes/umap/issues/1174
 @pytest.mark.filterwarnings("ignore:.*renamed to.*ensure_all_finite:FutureWarning")
-@pytest.mark.parametrize(
-    "has_pca_params",
-    [
-        pytest.param(True, id="pca_params"),
-        # PCA from old scanpy versions has no `.uns["pca"]["params"]` (#4507)
-        pytest.param(False, id="no_pca_params"),
-    ],
-)
+@pytest.mark.parametrize("minimal_ref", [False, True], ids=["full_ref", "minimal_ref"])
 def test_ingest_function(
-    adatas: tuple[sc.AnnData, sc.AnnData], *, has_pca_params: bool
+    adatas: tuple[sc.AnnData, sc.AnnData], *, minimal_ref: bool
 ) -> None:
     adata_ref, adata_new = (ad.copy() for ad in adatas)
-    if not has_pca_params:
+    if minimal_ref:
+        # PCA from old scanpy versions has no `.uns["pca"]["params"]` (#4507)
         del adata_ref.uns["pca"]["params"]
+        del adata_ref.obsp["connectivities"]  # only `distances` are required
 
     sc.tl.ingest(
         adata_new,
@@ -230,10 +225,13 @@ def test_ingest_function(
         pytest.param(
             False,
             id="modern",
-            marks=pytest.mark.skipif(
-                not _umap_layout_kw(compatibility_layout=False),
-                reason="needs umap-learn ≥0.6",
-            ),
+            marks=[
+                needs.scanpy2,  # runs `pp.neighbors` under `ScanpyV2Preview`
+                pytest.mark.skipif(
+                    not _umap_layout_kw(compatibility_layout=False),
+                    reason="needs umap-learn ≥0.6",
+                ),
+            ],
         ),
     ],
 )
@@ -241,9 +239,12 @@ def test_ingest_map_embedding_umap(*, compatibility_layout: bool) -> None:
     adata_ref = sc.AnnData(X)
     adata_new = sc.AnnData(T)
 
-    sc.pp.neighbors(
-        adata_ref, method="umap", use_rep="X", n_neighbors=4, random_state=0
-    )
+    # the preset’s layout also selects the kernel for the connectivities
+    preset = sc.Preset.ScanpyV1 if compatibility_layout else sc.Preset.ScanpyV2Preview
+    with sc.settings.override(preset=preset):
+        sc.pp.neighbors(
+            adata_ref, method="umap", use_rep="X", n_neighbors=4, random_state=0
+        )
     sc.tl.umap(adata_ref, random_state=0, compatibility_layout=compatibility_layout)
 
     ing = sc.tl.Ingest(adata_ref)

@@ -140,6 +140,7 @@ def umap(
         warnings.filterwarnings("ignore", message=r"Tensorflow not installed")
         from umap.umap_ import fuzzy_simplicial_set
 
+    from .._settings import settings
     from ..tools._umap import _umap_layout_kw
 
     x = sparse.coo_matrix((n_obs, 1))
@@ -153,8 +154,10 @@ def umap(
         knn_dists=np.ascontiguousarray(knn_dists),
         set_op_mix_ratio=set_op_mix_ratio,
         local_connectivity=local_connectivity,
-        # with precomputed kNNs, this only selects a faster kernel with identical results
-        **_umap_layout_kw(compatibility_layout=False),
+        # umap-learn ≥0.6.1’s kernels differ slightly, so match `tl.umap`’s default layout
+        **_umap_layout_kw(
+            compatibility_layout=settings.preset.umap.compatibility_layout
+        ),
     )
 
     return connectivities.tocsr()
