@@ -286,8 +286,15 @@ class Ingest:
     ) -> None:
         from pynndescent import NNDescent
 
-        first_col = np.arange(distances.shape[0])[:, None]
-        init_indices = np.hstack((first_col, np.stack(distances.tolil().rows)))
+        # each observation, then its neighbors; rows may differ in length, so pad with -1 (unknown)
+        d = distances.tocsr()
+        counts = np.diff(d.indptr)
+        init_indices = np.full(
+            (d.shape[0], counts.max(initial=0) + 1), -1, d.indices.dtype
+        )
+        init_indices[:, 0] = np.arange(d.shape[0])
+        rows = np.repeat(np.arange(d.shape[0]), counts)
+        init_indices[rows, 1 + np.arange(d.nnz) - d.indptr[rows]] = d.indices
 
         self._nnd_idx = NNDescent(
             data=self._rep,

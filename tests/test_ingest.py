@@ -139,9 +139,15 @@ def test_pca_transform_uses_reference_mean(
     np.testing.assert_allclose(individual, expected, rtol=1e-5, atol=1e-5)
 
 
-def test_neighbors(adatas):
+@pytest.mark.parametrize("uneven", [False, True], ids=["even", "uneven"])
+def test_neighbors(adatas, *, uneven: bool) -> None:
     adata_ref = adatas[0].copy()
     adata_new = adatas[1].copy()
+    if uneven:  # e.g. from a transformer that finds fewer neighbors for some observations (#2635)
+        d = adata_ref.obsp["distances"].tocsr()
+        d.data[d.indptr[1:-1:2] - 1] = 0  # remove a neighbor from every other row
+        d.eliminate_zeros()
+        adata_ref.obsp["distances"] = d
 
     ing = sc.tl.Ingest(adata_ref)
     ing.fit(adata_new)
