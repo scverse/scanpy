@@ -6,7 +6,8 @@ import anndata
 import numpy as np
 import pytest
 from scipy import sparse
-from sklearn.neighbors import KDTree
+from sklearn.metrics import pairwise_distances
+from sklearn.neighbors import KDTree, RadiusNeighborsTransformer
 from umap import UMAP
 
 import scanpy as sc
@@ -256,6 +257,28 @@ def test_ingest_map_embedding_umap(*, compatibility_layout: bool) -> None:
     umap_transformed_t = reducer.transform(T)
 
     assert np.allclose(ing._obsm["X_umap"], umap_transformed_t)
+
+
+@needs.scanpy2
+@pytest.mark.parametrize("radius", [False, True], ids=["knn", "radius"])
+def test_v2(*, radius: bool) -> None:
+    """Ingest a graph from V2’s `pp.neighbors`, which may have any number of neighbors per observation."""
+    pbmc = pbmc68k_reduced()
+    adata_ref, adata_new = sc.AnnData(pbmc.X[:500]), sc.AnnData(pbmc.X[500:])
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        sc.pp.pca(adata_ref)
+        x = adata_ref.obsm["pca"]
+        # a radius that gives every observation at least 15 neighbors, some many more
+        r = np.sort(pairwise_distances(x), axis=1)[:, 15].max()
+        search = RadiusNeighborsTransformer(radius=r) if radius else None
+        sc.pp.neighbors(adata_ref, use=A.obsm["pca"], search=search)
+        sc.tl.umap(adata_ref)
+
+        ing = sc.tl.Ingest(adata_ref)
+        ing.fit(adata_new)
+        ing.map_embedding("umap")
+
+    assert ing._obsm["X_umap"].shape == (adata_new.n_obs, 2)
 
 
 def test_ingest_backed(adatas, tmp_path):

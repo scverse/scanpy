@@ -341,10 +341,9 @@ class Ingest:
             "var",
         )
 
-        if self._pca_mask is not None:
-            self._pca_basis = adata.varm["PCs"][self._pca_mask]
-        else:
-            self._pca_basis = adata.varm["PCs"]
+        keys = _existing_preset_keys(adata, "pca")
+        basis = adata.varm["PCs" if keys is None else keys.varm]
+        self._pca_basis = basis if self._pca_mask is None else basis[self._pca_mask]
 
         x = adata.X
         if self._pca_mask is not None:

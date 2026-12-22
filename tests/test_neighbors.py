@@ -666,6 +666,18 @@ def test_v2_phenograph_symmetrize() -> None:
         graphs["product"].connectivities.toarray(), directed * directed.T, rtol=1e-6
     )
 
+    # tools reading the stored graph know that it’s directed
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        sc.pp.neighbors(
+            adata,
+            use="obsm.X_pca",
+            refine=partial(refine.phenograph, symmetrize=None),
+        )
+    labels = adata.obs["bulk_labels"].to_numpy()
+    assert sc.metrics.modularity(adata, labels) == pytest.approx(
+        sc.metrics.modularity(directed, labels, is_directed=True)
+    )
+
 
 @needs.scanpy2
 def test_v2_settings_in_uns(tmp_path: Path) -> None:

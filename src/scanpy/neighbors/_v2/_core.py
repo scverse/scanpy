@@ -78,7 +78,9 @@ def neighbors(
         `'sklearn'`.
         If `None`, `'sklearn'`.
     {refine}
-        If `None`, skip it: there are no connectivities.
+        If `None`, skip it: there are no connectivities,
+        so tools that need them, e.g. :func:`~scanpy.tl.leiden`, can’t use the graph.
+        :func:`~scanpy.tl.umap` derives its own connectivities from the distances.
     {out}
 
     Returns
