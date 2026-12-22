@@ -258,6 +258,23 @@ def test_ingest_map_embedding_umap(*, compatibility_layout: bool) -> None:
     assert np.allclose(ing._obsm["X_umap"], umap_transformed_t)
 
 
+@needs.scanpy2
+def test_v2() -> None:
+    """Ingest a reference processed under `ScanpyV2Preview`, which stores PCs in `.varm['pca']`."""
+    pbmc = pbmc68k_reduced()
+    adata_ref, adata_new = sc.AnnData(pbmc.X[:500]), sc.AnnData(pbmc.X[500:])
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        sc.pp.pca(adata_ref)
+        sc.pp.neighbors(adata_ref, use=A.obsm["pca"])
+        sc.tl.umap(adata_ref)
+
+        ing = sc.tl.Ingest(adata_ref)
+        ing.fit(adata_new)
+        ing.map_embedding("umap")
+
+    assert ing._obsm["X_umap"].shape == (adata_new.n_obs, 2)
+
+
 def test_ingest_backed(adatas, tmp_path):
     adata_ref = adatas[0].copy()
     adata_new = adatas[1].copy()
