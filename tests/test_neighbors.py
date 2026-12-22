@@ -509,8 +509,10 @@ def test_v2_matches_v1(refine: str, method: _Method) -> None:
         v2 = sc.pp.neighbors(
             adata, use="obsm.X_pca", search=search.sklearn(15), refine=refine, out=True
         )
+    # the presets’ umap layouts use different kernels since umap-learn 0.6.1
+    atol = 1e-5 if refine == "umap" else 1e-6
     for old, new in zip(v1, v2, strict=True):
-        np.testing.assert_allclose(old.toarray(), new.toarray(), atol=1e-6)
+        np.testing.assert_allclose(old.toarray(), new.toarray(), atol=atol)
 
 
 @needs.scanpy2

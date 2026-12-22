@@ -241,7 +241,7 @@ class Ingest:
         random_state = params.get("random_state", 0)
         return _LegacyRng(random_state)
 
-    def _init_umap(self, adata: AnnData, keys: _EmbeddingKeys) -> None:
+    def _init_umap(self, adata: AnnData, keys: _EmbeddingKeys, graph: CSBase) -> None:
         from umap import UMAP
 
         from ._umap import _resolve_compatibility_layout, _umap_layout_kw
@@ -267,6 +267,7 @@ class Ingest:
         self._umap._validate_parameters()
 
         self._umap.embedding_ = adata.obsm[keys.obsm]
+        self._umap.graph_ = graph  # umap ≥0.6.1’s `transform` needs it
         self._umap._sparse_data = isinstance(self._rep, CSBase)
         self._umap._small_data = self._rep.shape[0] < 4096
         self._umap._metric_kwds = self._metric_kwds
@@ -286,8 +287,15 @@ class Ingest:
     ) -> None:
         from pynndescent import NNDescent
 
-        first_col = np.arange(distances.shape[0])[:, None]
-        init_indices = np.hstack((first_col, np.stack(distances.tolil().rows)))
+        # each observation, then its neighbors; rows may differ in length, so pad with -1 (unknown)
+        d = distances.tocsr()
+        counts = np.diff(d.indptr)
+        init_indices = np.full(
+            (d.shape[0], counts.max(initial=0) + 1), -1, d.indices.dtype
+        )
+        init_indices[:, 0] = np.arange(d.shape[0])
+        rows = np.repeat(np.arange(d.shape[0]), counts)
+        init_indices[rows, 1 + np.arange(d.nnz) - d.indptr[rows]] = d.indices
 
         self._nnd_idx = NNDescent(
             data=self._rep,
@@ -301,7 +309,11 @@ class Ingest:
     def _init_neighbors(self, adata: AnnData, neighbors_key: str | None) -> None:
         neighbors = NeighborsView(adata, neighbors_key)
 
-        self._n_neighbors = neighbors["params"]["n_neighbors"]
+        # V2’s searches (with `search` in params) don’t count the observation itself, umap-learn does
+        self._n_neighbors = min(
+            neighbors["params"]["n_neighbors"] + ("search" in neighbors["params"]),
+            adata.n_obs - 1,  # umap-learn can’t query every reference observation
+        )
 
         if (use_rep := _use_from_uns(neighbors["params"])) is not None:
             self._use_rep = use_rep
@@ -392,7 +404,10 @@ class Ingest:
             raise ValueError(msg)
 
         if keys := _existing_preset_keys(adata, "umap"):
-            self._init_umap(adata, keys)
+            neighbors = NeighborsView(adata, neighbors_key)
+            # only `distances` are required; `UMAP.transform` just needs the graph’s shape
+            graph = "connectivities" if "connectivities" in neighbors else "distances"
+            self._init_umap(adata, keys, neighbors[graph])
 
         self._obsm = None
         self._obs = None
@@ -420,6 +435,13 @@ class Ingest:
             return _choose_representation_compat(
                 adata, use_rep=self._use_rep, n_pcs=None
             )
+        # the reference’s PCA is missing in the new object: project onto its PCs
+        if (
+            "pca" in self._adata_ref.uns
+            and (keys := _existing_preset_keys(self._adata_ref, "pca")) is not None
+            and self._use_rep == keys.obsm
+        ):
+            return self._pca()
         return adata.X
 
     def fit(self, adata_new: AnnData) -> None:

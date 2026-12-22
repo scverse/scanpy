@@ -228,7 +228,11 @@ class Preset(enum.StrEnum):
 
     @preset_property
     def umap() -> Mapping[Preset, UmapPreset]:
-        """Settings for :func:`~scanpy.tl.umap`."""  # noqa: D401
+        """Settings for :func:`~scanpy.tl.umap`.
+
+        With umap-learn ≥0.6.1, `compatibility_layout` also slightly affects the connectivities
+        from :func:`~scanpy.pp.neighbors` and :func:`~scanpy.pp.bbknn`.
+        """  # noqa: D401
         return {
             Preset.ScanpyV1: UmapPreset(key_added=None, compatibility_layout=True),
             Preset.ScanpyV2Preview: UmapPreset(
