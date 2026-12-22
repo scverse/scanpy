@@ -47,7 +47,10 @@ refine
     A callable, or the name of a function in :mod:`scanpy.neighbors.refine`:
     `'binary'`, `'umap'`, `'gauss'`, `'phenograph'`, or `'seurat'`.
     Configure one with :func:`functools.partial`,
-    e.g. `partial(sc.neighbors.refine.umap, local_connectivity=2)`."""
+    e.g. `partial(sc.neighbors.refine.umap, local_connectivity=2)`.
+    If `None`, skip it: there are no connectivities to trim,
+    so tools that need them, e.g. :func:`~scanpy.tl.leiden`, can’t use the graph.
+    :func:`~scanpy.tl.umap` derives its own connectivities from the distances."""
 
 doc_returns = """\
 Returns the outputs if `out=True`, else `None`.
