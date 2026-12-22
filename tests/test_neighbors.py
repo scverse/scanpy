@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from functools import partial
+from inspect import signature
 from typing import TYPE_CHECKING
 
 import anndata
@@ -19,6 +20,8 @@ from scanpy.neighbors._common import (
     _get_indices_distances_from_rect_matrix,
     _get_indices_distances_from_sparse_matrix,
 )
+from scanpy.neighbors._v2._graph import _knn_graph
+from scanpy.neighbors._v2._refine import _umap_csr
 from testing.scanpy._helpers.data import pbmc68k_reduced
 from testing.scanpy._pytest.marks import needs
 
@@ -641,6 +644,14 @@ def test_v2_umap_options(kwargs: dict[str, object]) -> None:
             out=True,
         )
     np.testing.assert_allclose(res.connectivities.toarray(), expected, atol=1e-5)
+    # the path for observations with any number of neighbors agrees
+    defaults = {
+        name: p.default
+        for name, p in signature(refine.umap).parameters.items()
+        if p.default is not p.empty
+    }
+    general = _umap_csr(_knn_graph(res.distances), **(defaults | kwargs))
+    np.testing.assert_allclose(general.toarray(), expected, atol=1e-5)
 
 
 @needs.scanpy2

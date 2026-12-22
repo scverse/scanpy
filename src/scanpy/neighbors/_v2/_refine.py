@@ -7,7 +7,10 @@ from typing import TYPE_CHECKING
 import numba
 import numpy as np
 from fast_array_utils.numba import njit
+from fast_array_utils.stats import is_constant
 from scipy import sparse
+
+from .. import _connectivity
 
 if TYPE_CHECKING:
     from typing import Literal
@@ -45,6 +48,35 @@ def umap(
     apply_set_operations
         Combine both directions of an edge. If `False`, the graph is directed.
     """
+    kwargs = dict(
+        local_connectivity=local_connectivity,
+        set_op_mix_ratio=set_op_mix_ratio,
+        apply_set_operations=apply_set_operations,
+    )
+    n_neighbors = np.diff(d.indptr)
+    if d.nnz == 0 or not is_constant(n_neighbors):
+        return _umap_csr(d, **kwargs)
+
+    # every observation has k neighbors: umap-learn is faster, with the observation itself first
+    n_obs, k = d.shape[0], int(n_neighbors[0])
+    return _connectivity.umap(
+        np.hstack([np.arange(n_obs)[:, None], d.indices.reshape(n_obs, k)]),
+        np.hstack([np.zeros((n_obs, 1)), d.data.reshape(n_obs, k)]),
+        n_obs=n_obs,
+        n_neighbors=k + 1,
+        **kwargs,
+    )
+
+
+def _umap_csr(
+    d: CSRBase,
+    /,
+    *,
+    local_connectivity: float,
+    set_op_mix_ratio: float,
+    apply_set_operations: bool,
+) -> CSRBase:
+    """Get :func:`umap` for observations with any number of neighbors."""
     dist = d.data.astype(np.float64)
     mean_dist = dist.sum() / (d.nnz + d.shape[0])
     rho, sigma = _rho_sigma(d.indptr, dist, mean_dist, local_connectivity)
