@@ -378,7 +378,8 @@ def scale_array_masked[A: _Array](
     if isinstance(x, CSBase) and not zero_center:
         if isinstance(x, CSCBase):
             x = x.tocsr()
-        mean, var = mean_var(x[mask_obs, :], axis=0, correction=1)
+        all_rows = mask_obs.ndim == 1 and mask_obs.all()
+        mean, var = mean_var(x if all_rows else x[mask_obs, :], axis=0, correction=1)
         std = np.sqrt(var)
         std[std == 0] = 1
 
