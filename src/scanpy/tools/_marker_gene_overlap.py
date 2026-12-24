@@ -115,9 +115,10 @@ def _data_markers(
             n_genes = min(top_n_markers, rgg["names"].shape[0])
             data_markers[group] = set(rgg["names"][group][:n_genes])
         elif adj_pval_threshold is not None:
-            n_genes = (rgg["pvals_adj"][group] < adj_pval_threshold).sum()
-            data_markers[group] = set(rgg["names"][group][:n_genes])
-            if n_genes == 0:
+            # genes are sorted by score, so significant ones can be anywhere
+            significant = rgg["pvals_adj"][group] < adj_pval_threshold
+            data_markers[group] = set(rgg["names"][group][significant])
+            if not significant.any():
                 logg.warning(
                     "No marker genes passed the significance threshold of "
                     f"{adj_pval_threshold} for cluster {group!r}."
