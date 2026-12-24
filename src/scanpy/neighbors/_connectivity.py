@@ -125,6 +125,7 @@ def umap(
     n_neighbors: int,
     set_op_mix_ratio: float = 1.0,
     local_connectivity: float = 1.0,
+    apply_set_operations: bool = True,
 ) -> CSRBase:
     """Wrap for `umap.fuzzy_simplicial_set` :cite:p:`McInnes2018`.
 
@@ -154,6 +155,7 @@ def umap(
         knn_dists=np.ascontiguousarray(knn_dists),
         set_op_mix_ratio=set_op_mix_ratio,
         local_connectivity=local_connectivity,
+        apply_set_operations=apply_set_operations,
         # umap-learn ≥0.6.1’s kernels differ slightly, so match `tl.umap`’s default layout
         **_umap_layout_kw(
             compatibility_layout=settings.preset.umap.compatibility_layout

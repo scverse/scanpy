@@ -54,7 +54,7 @@ def draw_graph(
         A = sc.pl.hv_init(FAKE_BACKEND)
 
         adata = sc.datasets.pbmc68k_reduced()
-        sc.pp.neighbors(adata)
+        sc.pp.neighbors(adata, use=A.obsm["pca"])
         sc.pl.draw_graph(
             adata, A.obsm["umap"], A.obsp["distances"], [A.obs["bulk_labels"]]
         ).opts(

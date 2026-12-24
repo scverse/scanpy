@@ -309,7 +309,11 @@ class Ingest:
     def _init_neighbors(self, adata: AnnData, neighbors_key: str | None) -> None:
         neighbors = NeighborsView(adata, neighbors_key)
 
-        self._n_neighbors = neighbors["params"]["n_neighbors"]
+        # V2’s searches (with `search` in params) don’t count the observation itself, umap-learn does
+        self._n_neighbors = min(
+            neighbors["params"]["n_neighbors"] + ("search" in neighbors["params"]),
+            adata.n_obs - 1,  # umap-learn can’t query every reference observation
+        )
 
         if (use_rep := _use_from_uns(neighbors["params"])) is not None:
             self._use_rep = use_rep

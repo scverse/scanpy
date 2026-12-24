@@ -330,3 +330,92 @@ def test_bbknn_errors(
 ) -> None:
     with pytest.raises(error, match=pattern):
         sc.pp.bbknn(adata, **{"batch": "obs.batch", **kwargs})
+
+
+@needs.scanpy2
+def test_v2_one_batch_is_neighbors(adata: AnnData) -> None:
+    """With one batch and no trimming, bbknn is `pp.neighbors`."""
+    adata.obs["one"] = "x"
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        expected = sc.pp.neighbors(
+            adata,
+            use="obsm.pca",
+            search=sc.neighbors.search.sklearn(5),
+            refine="umap",
+            out=True,
+        )
+        actual = sc.pp.bbknn(
+            adata,
+            use="obsm.pca",
+            batch="obs.one",
+            neighbors_within_batch=5,
+            refine="umap",
+            trim=0,
+            out=True,
+        )
+    for e, a in zip(expected, actual, strict=True):
+        np.testing.assert_array_equal(e.toarray(), a.toarray())
+
+
+@needs.scanpy2
+@pytest.mark.parametrize("search", [None, "sklearn"])
+def test_v2_is_batch_balanced(adata: AnnData, search: str | None) -> None:
+    """Each observation has `neighbors_within_batch` neighbors in each batch, not itself."""
+    k = 3
+    with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+        d = sc.pp.bbknn(
+            adata,
+            use="obsm.pca",
+            batch="obs.batch",
+            neighbors_within_batch=k,
+            search=search,
+            out=True,
+        ).distances
+    assert not d.diagonal().any()
+    for batch in np.unique(BATCHES):
+        np.testing.assert_array_equal(n_per_row(d[:, batch == BATCHES]), k)
+
+
+@needs.scanpy2
+@pytest.mark.parametrize(
+    ("kwargs", "error", "pattern"),
+    [
+        pytest.param(
+            dict(batch="obs.nope"),
+            KeyError,
+            r"Batch A.obs\['nope'\] not found",
+            id="key",
+        ),
+        pytest.param(
+            dict(batch="obs.missing"),
+            ValueError,
+            r"Batch A.obs\['missing'\] has missing values",
+            id="missing",
+        ),
+        pytest.param(
+            dict(neighbors_within_batch=0),
+            ValueError,
+            r"needs to be at least 1",
+            id="n_neighbors",
+        ),
+        pytest.param(
+            dict(neighbors_within_batch=30),
+            ValueError,
+            r"Not all batches have more than .* \['c'\]",
+            id="batch_too_small",
+        ),
+        pytest.param(
+            dict(search="nope"),
+            ValueError,
+            r"`search` needs to be one of",
+            id="search",
+        ),
+    ],
+)
+def test_v2_errors(
+    adata: AnnData, kwargs: dict, error: type[Exception], pattern: str
+) -> None:
+    adata.obs["missing"] = adata.obs["batch"].where(np.arange(N_OBS) > 0)
+    sc.settings.preset = sc.Preset.ScanpyV2Preview
+    with pytest.raises(error, match=pattern):
+        sc.pp.bbknn(adata, **{"use": "obsm.pca", "batch": "obs.batch", **kwargs})

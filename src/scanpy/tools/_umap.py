@@ -107,6 +107,11 @@ def umap(  # noqa: PLR0913
     We use the implementation of umap-learn_ :cite:p:`McInnes2018`.
     For a few comparisons of UMAP with tSNE, see :cite:t:`Becht2018`.
 
+    If :attr:`scanpy.settings.preset` is :attr:`~scanpy.Preset.ScanpyV2Preview`,
+    the graph is derived from the neighbors’ distances by :func:`scanpy.neighbors.refine.umap`,
+    whatever connectivities :func:`~scanpy.pp.neighbors` stored.
+    A graph without distances is used as it is.
+
     .. _umap-learn: https://github.com/lmcinnes/umap
 
     .. array-support:: tl.umap
@@ -226,10 +231,7 @@ def umap(  # noqa: PLR0913
     key = _out_key(out, key_added, kind="obsm", default=Default())
 
     neighbors = _neighbors_view(adata, use, neighbors_key)
-    if neighbors is None or "connectivities" not in neighbors:
-        msg = "Did not find a neighborhood graph. Run `sc.pp.neighbors` first."
-        raise ValueError(msg)
-    conns = neighbors["connectivities"]
+    conns = _umap_graph(neighbors)
     neigh_params = neighbors["params"] if "params" in neighbors else {}  # noqa: SIM401 (no `.get`)
 
     if method not in {"umap", "densmap"}:
@@ -238,7 +240,7 @@ def umap(  # noqa: PLR0913
     method_name = "densMAP" if method == "densmap" else "UMAP"
     start = logg.info(f"computing {method_name}")
 
-    if neigh_params and neigh_params["method"] != "umap":
+    if neigh_params and neigh_params.get("method", "umap") != "umap":
         logg.warning(
             f'.obsp["{neighbors["connectivities_key"]}"] have not been computed using umap'
         )
@@ -306,6 +308,24 @@ def umap(  # noqa: PLR0913
         ),
     )
     return None
+
+
+def _umap_graph(neighbors: NeighborsView | None, /) -> CSBase:
+    """Get the weighted graph that UMAP lays out.
+
+    If `preset` is `ScanpyV2Preview` and there are kNN distances, it’s derived from them,
+    otherwise it’s the connectivities.
+    """
+    is_v2 = settings.preset is Preset.ScanpyV2Preview
+    if is_v2 and neighbors is not None and "distances" in neighbors:
+        from ..neighbors._v2._graph import _knn_graph
+        from ..neighbors.refine import umap as fuzzy_simplicial_set
+
+        return fuzzy_simplicial_set(_knn_graph(neighbors["distances"]))
+    if neighbors is None or "connectivities" not in neighbors:
+        msg = "Did not find a neighborhood graph. Run `sc.pp.neighbors` first."
+        raise ValueError(msg)
+    return neighbors["connectivities"]
 
 
 def _densmap_kwds(

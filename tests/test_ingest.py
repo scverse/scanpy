@@ -6,7 +6,8 @@ import anndata
 import numpy as np
 import pytest
 from scipy import sparse
-from sklearn.neighbors import KDTree
+from sklearn.metrics import pairwise_distances
+from sklearn.neighbors import KDTree, RadiusNeighborsTransformer
 from umap import UMAP
 
 import scanpy as sc
@@ -240,12 +241,16 @@ def test_ingest_map_embedding_umap(*, compatibility_layout: bool) -> None:
     adata_new = sc.AnnData(T)
 
     # the preset’s layout also selects the kernel for the connectivities
-    preset = sc.Preset.ScanpyV1 if compatibility_layout else sc.Preset.ScanpyV2Preview
-    with sc.settings.override(preset=preset):
+    if compatibility_layout:
         sc.pp.neighbors(
             adata_ref, method="umap", use_rep="X", n_neighbors=4, random_state=0
         )
-    sc.tl.umap(adata_ref, random_state=0, compatibility_layout=compatibility_layout)
+        sc.tl.umap(adata_ref, random_state=0, compatibility_layout=True)
+    else:
+        with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
+            # 3 neighbors besides the observation itself, like `n_neighbors=4`
+            sc.pp.neighbors(adata_ref, use=A.X, search=sc.neighbors.search.sklearn(3))
+            sc.tl.umap(adata_ref, random_state=0, compatibility_layout=False)
 
     ing = sc.tl.Ingest(adata_ref)
     ing.fit(adata_new)
@@ -266,13 +271,18 @@ def test_ingest_map_embedding_umap(*, compatibility_layout: bool) -> None:
 
 
 @needs.scanpy2
-def test_v2() -> None:
-    """Ingest a reference processed under `ScanpyV2Preview`, which stores PCs in `.varm['pca']`."""
+@pytest.mark.parametrize("radius", [False, True], ids=["knn", "radius"])
+def test_v2(*, radius: bool) -> None:
+    """Ingest a graph from V2’s `pp.neighbors`, which may have any number of neighbors per observation."""
     pbmc = pbmc68k_reduced()
     adata_ref, adata_new = sc.AnnData(pbmc.X[:500]), sc.AnnData(pbmc.X[500:])
     with sc.settings.override(preset=sc.Preset.ScanpyV2Preview):
         sc.pp.pca(adata_ref)
-        sc.pp.neighbors(adata_ref, use=A.obsm["pca"])
+        x = adata_ref.obsm["pca"]
+        # a radius that gives every observation at least 15 neighbors, some many more
+        r = np.sort(pairwise_distances(x), axis=1)[:, 15].max()
+        search = RadiusNeighborsTransformer(radius=r) if radius else None
+        sc.pp.neighbors(adata_ref, use=A.obsm["pca"], search=search)
         sc.tl.umap(adata_ref)
 
         ing = sc.tl.Ingest(adata_ref)
