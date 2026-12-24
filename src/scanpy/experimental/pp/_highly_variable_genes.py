@@ -163,6 +163,7 @@ def _batch_residual_gene_var(
     if isinstance(x_batch, CSBase):
         x_batch = x_batch.tocsc()
         x_batch.eliminate_zeros()
+        x_batch.sort_indices()  # The sparse kernel visits cells in increasing order.
         calculate_res = partial(_calculate_res_sparse, x_batch.astype(np.float64))
     else:
         x_batch = np.array(x_batch, dtype=np.float64, order="F")
