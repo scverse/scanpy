@@ -127,6 +127,59 @@ def test_dendrogram_groupby_ref():
     assert "dendrogram_bulk_labels_phase" in adata.uns
 
 
+@pytest.mark.filterwarnings("ignore:.*argument use_raw is deprecated:FutureWarning")
+@pytest.mark.parametrize(
+    ("has_raw", "use_raw"), [(True, None), (True, False), (False, None)]
+)
+def test_dendrogram_var_names(*, has_raw: bool, use_raw: bool | None) -> None:
+    """Only `var_names` are used, from `.raw` or `.X` depending on `use_raw` (#1549)."""
+    adata = pbmc68k_reduced()
+    genes = adata.var_names[:20]
+    if not has_raw:
+        del adata.raw
+    if has_raw and use_raw is None:
+        df = adata.raw[:, genes].to_adata().to_df()
+        adata = adata[:, 20:].copy()  # now `genes` are only in `.raw`
+    else:
+        df = adata[:, genes].to_df()
+    dat = sc.tl.dendrogram(
+        adata, "bulk_labels", var_names=genes, use_raw=use_raw, out=True
+    )
+    expected = df.groupby(adata.obs["bulk_labels"], observed=True).mean().T.corr()
+    np.testing.assert_allclose(dat["correlation_matrix"], expected)
+
+
+@pytest.mark.parametrize(
+    ("var_names", "error", "msg"),
+    [
+        pytest.param(
+            ["CD79A", "nope", "n_genes"],  # `n_genes` is an `.obs` column
+            KeyError,
+            r"\['nope', 'n_genes'\] are not in `adata\.raw\.var_names`",
+            id="missing",
+        ),
+        pytest.param(
+            ["CD79A"],
+            ValueError,
+            r"undefined for categories \['CD4\+/CD25 T Reg', .* pass more `var_names`",
+            id="one_gene",
+        ),
+        pytest.param(
+            ["CD4", "CD2"],  # neither is expressed in CD34+ cells
+            ValueError,
+            r"undefined for categories \['CD34\+'\] of 'bulk_labels'",
+            id="equal_means",
+        ),
+    ],
+)
+def test_dendrogram_var_names_error(
+    var_names: list[str], error: type[Exception], msg: str
+) -> None:
+    """Unknown names raise, and so do lists that leave correlations undefined."""
+    with pytest.raises(error, match=msg):
+        sc.tl.dendrogram(pbmc68k_reduced(), "bulk_labels", var_names=var_names)
+
+
 def test_dendrogram_unused_categories(caplog: pytest.LogCaptureFixture) -> None:
     """Categories without observations go last instead of failing (#2418)."""
     from scipy.cluster.hierarchy import is_valid_linkage

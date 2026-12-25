@@ -176,11 +176,14 @@ def dendrogram(  # noqa: PLR0913
             _choose_representation_compat(adata, use=use, use_rep=use_rep, n_pcs=n_pcs)
         )
     else:
-        gene_names = adata.raw.var_names if use_raw else adata.var_names
+        use_raw = check_use_raw(adata, use_raw)
+        gene_names = (adata.raw if use_raw else adata).var_names
+        # `obs_df` would also accept `.obs` columns
+        if missing := [name for name in var_names if name not in gene_names]:
+            msg = f"{missing} are not in `adata{'.raw' if use_raw else ''}.var_names`."
+            raise KeyError(msg)
         with own_deprecations():
-            rep_df = obs_df(
-                adata, keys=list(gene_names), use_raw=check_use_raw(adata, use_raw)
-            )
+            rep_df = obs_df(adata, keys=list(var_names), use_raw=use_raw)
 
     categorical = adata.obs[groupby[0]]
     if len(groupby) > 1:
@@ -209,7 +212,9 @@ def dendrogram(  # noqa: PLR0913
     from scipy.spatial import distance
 
     corr_matrix = mean_df.T.corr(method=cor_method).clip(-1, 1)
-    corr_condensed = distance.squareform(1 - corr_matrix.loc[observed, observed])
+    corr_observed = corr_matrix.loc[observed, observed]
+    _check_correlations(corr_observed, categorical.name)
+    corr_condensed = distance.squareform(1 - corr_observed)
     z_var = sch.linkage(
         corr_condensed, method=linkage_method, optimal_ordering=optimal_ordering
     )
@@ -233,6 +238,21 @@ def dendrogram(  # noqa: PLR0913
     logg.info(f"Storing dendrogram info using `{dest!r}`")
     _set_uns(adata, dest, dat)
     return None
+
+
+def _check_correlations(corr: pd.DataFrame, groupby: str) -> None:
+    """Raise if any correlation is undefined (NaN), naming the categories behind it."""
+    n_undefined = corr.isna().sum()
+    if not n_undefined.any():
+        return
+    # all other categories only have NaNs in their correlations with these
+    affected = n_undefined.index[n_undefined == n_undefined.max()].tolist()
+    msg = (
+        f"Correlations are undefined for categories {affected} of {groupby!r}: "
+        "each needs at least two variables with different means. "
+        "Use more variables, e.g. pass more `var_names` to `sc.tl.dendrogram`."
+    )
+    raise ValueError(msg)
 
 
 def _add_unobserved_leaves(z_var: np.ndarray, observed: np.ndarray) -> np.ndarray:
