@@ -498,3 +498,33 @@ def test_indices_distances_rect_matrix_padded() -> None:
 
     np.testing.assert_array_equal(indices, [[2, 0], [2, 3], [3, 0]])
     np.testing.assert_array_equal(distances, [[1, 2], [1, 2], [1, 4]])
+
+
+def test_neighbors_diffmap_without_evals() -> None:
+    """`pp.neighbors` ignores orphaned `obsm['X_diffmap']` lacking `uns['diffmap_evals']` (#1021)."""
+    import anndata as ad
+
+    from testing.scanpy._helpers.data import pbmc68k_reduced
+
+    pbmc = pbmc68k_reduced()[:40, :].copy()
+    a1, a2 = pbmc[:20].copy(), pbmc[20:].copy()
+    for part in (a1, a2):
+        sc.pp.neighbors(part, n_neighbors=5, random_state=0)
+        sc.tl.diffmap(part)
+    combined = ad.concat([a1, a2])
+    assert "X_diffmap" in combined.obsm
+    assert "diffmap_evals" not in combined.uns
+
+    sc.pp.neighbors(combined, use="obsm.X_diffmap", n_neighbors=5, random_state=0)
+    assert "connectivities" in combined.obsp
+
+    from scanpy.neighbors import _diffmap_keys
+
+    assert _diffmap_keys(combined, None) is None
+    # `tl.dpt` recomputes diffmap when eigenvalues were dropped by `concat`
+    combined.uns["iroot"] = 0
+    sc.tl.dpt(combined)
+    assert "diffmap_evals" in combined.uns
+    keys = _diffmap_keys(combined, None)
+    assert keys is not None
+    assert keys.uns == "diffmap_evals"
