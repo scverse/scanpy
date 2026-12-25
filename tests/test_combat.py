@@ -145,6 +145,7 @@ def test_silhouette():
 
     # apply combat
     sc.pp.combat(adata, "blobs")
+    assert adata.X.flags.writeable
 
     # compute pca
     sc.pp.pca(adata)
