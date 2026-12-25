@@ -281,6 +281,76 @@ def test_pca_transform_no_zero_center(request: pytest.FixtureRequest, array_type
     assert np.linalg.norm(a_svd_abs[:, :4] - np.abs(adata.obsm["X_pca"])) < 2e-05
 
 
+@pytest.mark.parametrize(
+    ("zero_center", "svd_solver", "svd_solver_kwargs"),
+    [
+        pytest.param(
+            True,
+            "randomized",
+            {
+                "iterated_power": 3,
+                "n_oversamples": 5,
+                "power_iteration_normalizer": "QR",
+            },
+            id="pca-randomized",
+        ),
+        pytest.param(True, "arpack", {"tol": 1e-4}, id="pca-arpack"),
+        pytest.param(
+            False,
+            "randomized",
+            {"n_iter": 3, "n_oversamples": 5, "power_iteration_normalizer": "LU"},
+            id="truncated-svd-randomized",
+        ),
+        pytest.param(False, "arpack", {"tol": 1e-4}, id="truncated-svd-arpack"),
+    ],
+)
+def test_pca_svd_solver_kwargs(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    zero_center: bool,
+    svd_solver: Literal["arpack", "randomized"],
+    svd_solver_kwargs: dict[str, object],
+):
+    import sklearn.decomposition as skld
+
+    cls_name = "PCA" if zero_center else "TruncatedSVD"
+    orig_cls = getattr(skld, cls_name)
+    captured: dict[str, object] = {}
+
+    def spy_cls(*args, **kwargs):
+        captured.update(kwargs)
+        return orig_cls(*args, **kwargs)
+
+    monkeypatch.setattr(skld, cls_name, spy_cls)
+
+    adata = AnnData(A_list.astype("float32"))
+    sc.pp.pca(
+        adata,
+        n_comps=4,
+        zero_center=zero_center,
+        svd_solver=svd_solver,
+        svd_solver_kwargs=svd_solver_kwargs,
+        random_state=14,
+    )
+    for k, v in svd_solver_kwargs.items():
+        assert captured[k] == v
+
+    expected = np.abs(A_pca if zero_center else A_svd)[:, :4]
+    assert np.linalg.norm(expected - np.abs(adata.obsm["X_pca"])) < 2e-03
+
+
+def test_pca_svd_solver_kwargs_chunked_warns():
+    adata = AnnData(A_list.astype("float32"))
+    with pytest.warns(UserWarning, match=r"Ignoring svd_solver_kwargs=.*chunked=True"):
+        sc.pp.pca(
+            adata,
+            n_comps=2,
+            chunked=True,
+            chunk_size=3,
+            svd_solver_kwargs={"tol": 1e-4},
+        )
+
+
 def test_pca_shapes():
     """Tests that n_comps behaves correctly.
 
