@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Mapping
 from functools import singledispatch, wraps
 from typing import TYPE_CHECKING, NamedTuple, TypedDict
@@ -9,6 +10,7 @@ import numpy as np
 import pandas as pd
 from fast_array_utils import stats
 from fast_array_utils.numba import njit
+from numba.extending import register_jitable
 from scipy import sparse
 from scverse_misc import Deprecation, deprecated_arg
 
@@ -524,37 +526,202 @@ def _(mtx: DaskArray, ns: Collection[int]) -> DaskArray:
 @top_segment_proportions.register(CSBase)
 @top_segment_proportions.register(sparse.coo_matrix)
 @check_ns
-def _(mtx: CSBase | sparse.coo_matrix, ns: Collection[int]) -> DaskArray:
-    if not isinstance(mtx, CSRBase):
+def _(mtx: CSBase | sparse.coo_matrix, ns: Collection[int]) -> NDArray[np.float64]:
+    is_csr = isinstance(mtx, CSRBase)
+    if not is_csr:
         mtx = mtx.tocsr()
-    return top_segment_proportions_sparse_csr(mtx.data, mtx.indptr, np.array(ns))
+    if not mtx.has_canonical_format:
+        if is_csr:
+            mtx = mtx.copy()
+        mtx.sum_duplicates()
+    return top_segment_proportions_sparse_csr(
+        mtx.data, mtx.indptr, np.asarray(ns), n_vars=mtx.shape[1]
+    )
+
+
+@register_jitable
+def _heapsort_desc(arr: np.ndarray) -> None:
+    n = arr.size
+    if n < 2:
+        return
+    start = n // 2
+    end = n
+    while end > 1:
+        if start > 0:
+            start -= 1
+            val = arr[start]
+        else:
+            end -= 1
+            val = arr[end]
+            arr[end] = arr[0]
+        pos = start
+        while True:
+            child = 2 * pos + 1
+            if child >= end:
+                break
+            if child + 1 < end and arr[child + 1] < arr[child]:
+                child += 1
+            if arr[child] < val:
+                arr[pos] = arr[child]
+                pos = child
+            else:
+                break
+        arr[pos] = val
+
+
+@register_jitable
+def _hoare_pivot_desc(arr: np.ndarray, left: int, right: int) -> int:
+    last = right - 1
+    mid = (left + last) >> 1
+    if arr[left] < arr[mid]:
+        arr[left], arr[mid] = arr[mid], arr[left]
+    if arr[left] < arr[last]:
+        arr[left], arr[last] = arr[last], arr[left]
+    if arr[mid] < arr[last]:
+        arr[mid], arr[last] = arr[last], arr[mid]
+    if right - left <= 3:
+        return mid
+    piv = arr[mid]
+    piv_pos = last - 1
+    arr[mid], arr[piv_pos] = arr[piv_pos], piv
+    i = left
+    j = piv_pos
+    while True:
+        i += 1
+        while arr[i] > piv:
+            i += 1
+        j -= 1
+        while arr[j] < piv:
+            j -= 1
+        if i >= j:
+            break
+        arr[i], arr[j] = arr[j], arr[i]
+    arr[i], arr[piv_pos] = arr[piv_pos], arr[i]
+    return i
+
+
+@register_jitable
+def _introselect_desc(arr: np.ndarray, left: int, right: int, k: int) -> None:
+    bad_splits = 0
+    while right - left > 1:
+        if bad_splits >= 16:
+            _heapsort_desc(arr[left:right])
+            return
+        span = right - left
+        p = _hoare_pivot_desc(arr, left, right)
+        if k < p:
+            right = p
+        elif k > p + 1:
+            left = p + 1
+        else:
+            return
+        if right - left > span - (span >> 3):
+            bad_splits += 1
+
+
+@numba.njit(cache=True, error_model="numpy")  # noqa: TID251
+def _compute_row_proportions(
+    buf: NDArray[np.float64],
+    k: int,
+    eff_vars: int,
+    ns_sorted: NDArray[np.int64],
+    out_row: NDArray[np.float64],
+) -> None:
+    row_sum = 0.0
+    n_neg = 0
+    for p in range(k):
+        vf = buf[p]
+        row_sum += vf
+        if vf < 0.0:
+            n_neg += 1
+    if np.isnan(row_sum):
+        out_row[:] = np.nan
+        return
+
+    n_nonneg = k - n_neg
+    n_imp = max(0, eff_vars - k) if n_neg > 0 else 0
+    n_ns = ns_sorted.size
+    if n_ns > 16:
+        nj = max(0, int(ns_sorted[n_ns - 1]))
+        max_lim = min(k, max(min(nj, n_nonneg), nj - n_imp))
+        if 0 < max_lim < k:
+            _introselect_desc(buf, 0, k, max_lim)
+        if max_lim > 1:
+            _heapsort_desc(buf[:max_lim])
+    else:
+        right = k
+        for j in range(n_ns - 1, -1, -1):
+            nj = max(0, int(ns_sorted[j]))
+            lim = min(k, max(min(nj, n_nonneg), nj - n_imp))
+            if 0 < lim < right:
+                _introselect_desc(buf, 0, right, lim)
+                right = lim
+
+    acc = 0.0
+    prev = 0
+    for j in range(n_ns):
+        nj = max(0, int(ns_sorted[j]))
+        lim = min(k, max(min(nj, n_nonneg), nj - n_imp))
+        for p in range(prev, lim):
+            acc += buf[p]
+        out_row[j] = acc / row_sum
+        prev = lim
 
 
 @njit
-def top_segment_proportions_sparse_csr(data, indptr, ns):
-    # work around https://github.com/numba/numba/issues/5056
-    indptr = indptr.astype(np.int64)
-    ns = ns.astype(np.int64)
-    ns = np.sort(ns)
-    maxidx = ns[-1]
-    sums = np.zeros((indptr.size - 1), dtype=np.float64)
-    values = np.zeros((indptr.size - 1, len(ns)), dtype=np.float64)
-    # Just to keep it simple, as a dense matrix
-    partitioned = np.zeros((indptr.size - 1, maxidx), dtype=data.dtype)
-    for i in numba.prange(indptr.size - 1):
-        start, end = indptr[i], indptr[i + 1]
-        sums[i] = np.sum(data[start:end])
-        if end - start <= maxidx:
-            partitioned[i, : end - start] = data[start:end]
-        elif (end - start) > maxidx:
-            partitioned[i, :] = -(np.partition(-data[start:end], maxidx))[:maxidx]
-        partitioned[i, :] = np.partition(partitioned[i, :], maxidx - ns)
-    partitioned = partitioned[:, ::-1][:, : ns[-1]]
-    acc = np.zeros((indptr.size - 1), dtype=np.float64)
-    prev = 0
-    # can’t use enumerate due to https://github.com/numba/numba/issues/2625
-    for j in range(ns.size):
-        acc += partitioned[:, prev : ns[j]].sum(axis=1)
-        values[:, j] = acc
-        prev = ns[j]
-    return values / sums.reshape((indptr.size - 1, 1))
+def _top_segment_proportions_sparse_csr(
+    data: np.ndarray,
+    indptr: np.ndarray,
+    ns: np.ndarray,
+    *,
+    n_chunks: int,
+    n_vars: int,
+) -> NDArray[np.float64]:
+    ns_sorted = np.sort(ns.astype(np.int64))
+    n_obs = indptr.size - 1
+    n_ns = ns_sorted.size
+    values = np.empty((n_obs, n_ns), dtype=np.float64)
+    if n_obs == 0 or n_ns == 0:
+        return values
+
+    max_nnz = 0
+    for i in range(n_obs):
+        max_nnz = max(max_nnz, int(indptr[i + 1] - indptr[i]))
+    if max_nnz == 0:
+        values[:] = np.nan
+        return values
+
+    eff_vars = n_vars if n_vars > 0 else max(max_nnz, int(ns_sorted[n_ns - 1]))
+    for t in numba.prange(n_chunks):
+        buf = np.empty(max_nnz, dtype=np.float64)
+        row_start = t * n_obs // n_chunks
+        row_end = (t + 1) * n_obs // n_chunks
+        for i in range(row_start, row_end):
+            start = indptr[i]
+            end = indptr[i + 1]
+            k = int(end - start)
+            if k == 0:
+                values[i, :] = np.nan
+                continue
+            for p in range(k):
+                buf[p] = np.float64(data[start + p])
+            _compute_row_proportions(buf, k, eff_vars, ns_sorted, values[i])
+    return values
+
+
+def top_segment_proportions_sparse_csr(
+    data: np.ndarray,
+    indptr: np.ndarray,
+    ns: np.ndarray,
+    *,
+    n_vars: int = -1,
+) -> NDArray[np.float64]:
+    """Calculate cumulative top-n proportions for CSR row segments."""
+    n_obs = indptr.size - 1
+    on_worker = threading.current_thread() is not threading.main_thread()
+    n_chunks = (
+        1 if on_worker else min(numba.get_num_threads() * 4, max(1, (n_obs + 15) // 16))
+    )
+    return _top_segment_proportions_sparse_csr(
+        data, indptr, ns, n_chunks=n_chunks, n_vars=n_vars
+    )

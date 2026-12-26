@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
@@ -121,21 +122,62 @@ def test_top_proportions(request: pytest.FixtureRequest, array_type):
 
 @pytest.mark.parametrize(
     "dtype",
-    [np.int8, np.int16, np.uint8, np.uint16, np.uint32],
+    [np.bool, np.int8, np.int16, np.uint8, np.uint16, np.uint32, np.uint64, np.float32],
     ids=lambda d: d.__name__,
 )
 def test_top_segments_sparse_small_int(dtype):
-    """Row sums must not overflow or fail for small integer dtypes."""
-    dense = (
-        np.random
-        .default_rng(0)
-        .integers(1, min(np.iinfo(dtype).max, 1000), (3, 60))
-        .astype(dtype)
+    """Sparse CSR top segments must match dense across dtypes and edge-case rows."""
+    rng = np.random.default_rng(0)
+    if dtype is np.bool:
+        dense = rng.integers(0, 2, (5, 60)).astype(dtype)
+    elif dtype is np.float32:
+        dense = rng.uniform(-5.0, 20.0, (6, 60)).astype(dtype)
+        dense[4, 0] = np.nan
+        dense[5, :] = 0
+        dense[5, :2] = [5.0, -5.0]  # cancelling row (row_sum == 0)
+    else:
+        lo = -5 if np.issubdtype(dtype, np.signedinteger) else 1
+        hi = min(np.iinfo(dtype).max, 1000)
+        dense = rng.integers(lo, hi, (5, 60)).astype(dtype)
+    dense[0, :] = 0  # empty row (k == 0)
+    dense[1, 4:] = 0  # sparse row (k < max(ns))
+
+    csr = sparse.csr_matrix(dense)  # noqa: TID251
+    if dtype is not np.bool:
+        csr[2, 0] = 0
+        dense[2, 0] = 0
+
+    ns_cases = (
+        [[5, 10], [10, 5, 5], list(range(1, 20))] if dtype is np.float32 else [[5, 10]]
     )
-    ns = np.array([5, 10])
-    expected = top_segment_proportions(dense, ns)
-    result = top_segment_proportions(sparse.csr_matrix(dense), ns)  # noqa: TID251
-    np.testing.assert_allclose(result, expected)
+    for ns in ns_cases:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            expected = top_segment_proportions(dense, ns)
+        np.testing.assert_allclose(
+            top_segment_proportions(csr, ns), expected, equal_nan=True
+        )
+
+    if dtype is np.float32:
+        # Worker-thread serial dispatch on zero-sum / NaN rows (error_model="numpy")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            worker_res = pool.submit(top_segment_proportions, csr, [5, 10]).result()
+        with np.errstate(divide="ignore", invalid="ignore"):
+            expected = top_segment_proportions(dense, [5, 10])
+        np.testing.assert_allclose(worker_res, expected, equal_nan=True)
+
+        # Non-canonical CSR with duplicate column indices
+        dup = sparse.csr_matrix(([3.0, 4.0, 1.0], [0, 0, 1], [0, 3]), shape=(1, 4))  # noqa: TID251
+        np.testing.assert_allclose(
+            top_segment_proportions(dup, [1, 2, 4]),
+            top_segment_proportions(dup.toarray(), [1, 2, 4]),
+        )
+
+        empty_res = top_segment_proportions(
+            sparse.csr_matrix((0, 60), dtype=dtype),  # noqa: TID251
+            [5, 10],
+        )
+        assert empty_res.shape == (0, 2)
+        assert empty_res.dtype == np.float64
 
 
 # While many of these are trivial,
@@ -251,13 +293,22 @@ def test_qc_metrics_no_log1p(adata_prepared: AnnData):
 
 
 @needs.dask
-@pytest.mark.parametrize("log1p", [True, False], ids=["log1p", "no_log1p"])
-def test_dask_against_in_memory(adata, log1p):
+@pytest.mark.parametrize(
+    ("log1p", "scheduler"),
+    [
+        pytest.param(True, "single-threaded", id="log1p-single"),
+        pytest.param(False, "single-threaded", id="no_log1p-single"),
+        pytest.param(False, "threads", id="no_log1p-threads"),
+    ],
+)
+def test_dask_against_in_memory(adata, log1p, scheduler):
+    import dask
+
     adata_as_dask = adata.copy()
     adata_as_dask.X = as_sparse_dask_matrix(adata.X)
     adata = prepare_adata(adata)
     adata_as_dask = prepare_adata(adata_as_dask)
-    with maybe_dask_process_context():
+    with dask.config.set(scheduler=scheduler):
         sc.pp.calculate_qc_metrics(
             adata_as_dask, qc_vars=["mito", "negative"], log1p=log1p, out=False
         )
