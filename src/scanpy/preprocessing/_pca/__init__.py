@@ -93,6 +93,21 @@ class PcaOut(TypedDict, total=False):
     loadings: MultiAcc | str
 
 
+class SvdSolverKwargs(TypedDict, total=False):
+    """Additional keyword arguments forwarded to the underlying SVD solver in :func:`~scanpy.pp.pca`."""
+
+    tol: float
+    """Tolerance for singular values computed by ``svd_solver='arpack'``."""
+    iterated_power: int | Literal["auto"]
+    """Number of iterations for the power method computed by ``svd_solver='randomized'`` (``PCA``)."""
+    n_iter: int
+    """Number of iterations for randomized SVD solver (``TruncatedSVD`` when ``zero_center=False``)."""
+    n_oversamples: int
+    """Additional number of random vectors to sample the range of the matrix (``svd_solver='randomized'``)."""
+    power_iteration_normalizer: Literal["auto", "QR", "LU", "none"]
+    """Power iteration normalizer for randomized SVD solver."""
+
+
 PCA_KINDS: PcaResult[set[OutKind], set[OutKind]] = PcaResult({"obsm"}, {"varm"})
 """Where `out` can write the outputs of `pp.pca`."""
 
@@ -149,6 +164,7 @@ def pca(  # noqa: PLR0913
     use: RepAcc | str | None = None,
     zero_center: bool = True,
     svd_solver: SvdSolver | None = None,
+    svd_solver_kwargs: SvdSolverKwargs | None = None,
     chunked: bool = False,
     chunk_size: int | None = None,
     rng: SeedLike | RNGLike | None = None,
@@ -237,6 +253,11 @@ def pca(  # noqa: PLR0913
            Default value changed from `'arpack'` to None.
         .. versionchanged:: 1.4.5
            Default value changed from `'auto'` to `'arpack'`.
+    svd_solver_kwargs
+        Additional keyword arguments forwarded to the underlying SVD solver
+        (e.g., `iterated_power`, `n_oversamples`, `power_iteration_normalizer`,
+        `n_iter`, `tol`). Ignored with a warning when `chunked=True` or when
+        using a custom solver without solver-specific parameters.
     chunked
         If `True`, perform an incremental PCA on segments of `chunk_size`.
         Automatically zero centers and ignores settings of `zero_center`, `random_seed` and `svd_solver`.
@@ -340,6 +361,7 @@ def pca(  # noqa: PLR0913
         chunked=chunked,
         zero_center=zero_center,
         svd_solver=svd_solver,
+        svd_solver_kwargs=svd_solver_kwargs,
         rng=rng,
         chunk_size=chunk_size,
     )
@@ -435,6 +457,7 @@ def _fit(
     chunked: bool,
     zero_center: bool,
     svd_solver: SvdSolver | None,
+    svd_solver_kwargs: SvdSolverKwargs | None = None,
     rng: np.random.Generator,
     chunk_size: int,
 ) -> tuple[np.ndarray | DaskArray, _Estimator]:
@@ -445,12 +468,25 @@ def _fit(
             x,
             n_comps,
             svd_solver=svd_solver,
+            svd_solver_kwargs=svd_solver_kwargs,
             zero_center=zero_center,
             chunk_size=chunk_size,
         )
     if zero_center:
-        return _fit_centered(x, n_comps, svd_solver=svd_solver, rng=rng)
-    return _fit_uncentered(x, n_comps, svd_solver=svd_solver, rng=rng)
+        return _fit_centered(
+            x,
+            n_comps,
+            svd_solver=svd_solver,
+            svd_solver_kwargs=svd_solver_kwargs,
+            rng=rng,
+        )
+    return _fit_uncentered(
+        x,
+        n_comps,
+        svd_solver=svd_solver,
+        svd_solver_kwargs=svd_solver_kwargs,
+        rng=rng,
+    )
 
 
 def _fit_chunked(
@@ -459,12 +495,16 @@ def _fit_chunked(
     n_comps: int,
     *,
     svd_solver: SvdSolver | None,
+    svd_solver_kwargs: SvdSolverKwargs | None = None,
     zero_center: bool,
     chunk_size: int,
 ) -> tuple[np.ndarray | DaskArray, _Estimator]:
     """Fit an incremental PCA chunk by chunk and transform ``adata_comp.X``."""
     if not zero_center or svd_solver not in {None, "arpack"}:
         logg.debug("Ignoring zero_center, rng, svd_solver")
+    if svd_solver_kwargs:
+        msg = f"Ignoring {svd_solver_kwargs=} when chunked=True"
+        warn(msg, UserWarning)
 
     incremental_pca_kwargs = dict()
     if isinstance(x, DaskArray):
@@ -497,15 +537,19 @@ def _fit_centered(
     n_comps: int,
     *,
     svd_solver: SvdSolver | None,
+    svd_solver_kwargs: SvdSolverKwargs | None = None,
     rng: np.random.Generator,
 ) -> tuple[np.ndarray | DaskArray, _Estimator]:
     """Fit a PCA with the implicitly or explicitly zero-centered data and transform ``x``."""
+    solver_kwargs = dict(svd_solver_kwargs) if svd_solver_kwargs is not None else {}
     if isinstance(x, CSBase) and svd_solver == "lobpcg":
         msg = (
             f"{svd_solver=} for sparse relies on legacy code and will not be supported in the future. "
             "Also the lobpcg solver has been observed to be inaccurate. Please use 'arpack' instead."
         )
         warn(msg, FutureWarning)
+        if solver_kwargs:
+            warn(f"Ignoring {svd_solver_kwargs=} when using {svd_solver=}", UserWarning)
         return _pca_compat_sparse(x, n_comps, solver=svd_solver, rng=rng)
     if not isinstance(x, DaskArray):
         from sklearn.decomposition import PCA
@@ -515,12 +559,16 @@ def _fit_centered(
             n_components=n_comps,
             svd_solver=svd_solver,
             random_state=_legacy_random_state(rng),
+            **solver_kwargs,
         )
     elif isinstance(x._meta, CSBase) or svd_solver == "covariance_eigh":
         from ._dask import PCAEighDask
 
         if svd_solver not in {None, "covariance_eigh"}:
             msg = f"Ignoring {svd_solver=} when using a sparse dask array"
+            warn(msg, UserWarning)
+        if solver_kwargs:
+            msg = f"Ignoring {svd_solver_kwargs=} when using PCAEighDask"
             warn(msg, UserWarning)
         pca_ = PCAEighDask(n_components=n_comps)
     else:
@@ -531,6 +579,7 @@ def _fit_centered(
             n_components=n_comps,
             svd_solver=svd_solver,
             random_state=_legacy_random_state(rng),
+            **solver_kwargs,
         )
     return pca_.fit_transform(x), pca_
 
@@ -540,9 +589,11 @@ def _fit_uncentered(
     n_comps: int,
     *,
     svd_solver: SvdSolver | None,
+    svd_solver_kwargs: SvdSolverKwargs | None = None,
     rng: np.random.Generator,
 ) -> tuple[np.ndarray | DaskArray, _Estimator]:
     """Fit a truncated SVD (PCA without zero-centering) and transform ``x``."""
+    solver_kwargs = dict(svd_solver_kwargs) if svd_solver_kwargs is not None else {}
     if isinstance(x, DaskArray):
         if isinstance(x._meta, CSBase):
             msg = (
@@ -568,6 +619,7 @@ def _fit_uncentered(
         n_components=n_comps,
         random_state=_legacy_random_state(rng),
         algorithm=svd_solver,
+        **solver_kwargs,
     )
     return pca_.fit_transform(x), pca_
 
