@@ -55,6 +55,7 @@ def tsne(  # noqa: PLR0913
     metric: str = "euclidean",
     early_exaggeration: float = 12,
     learning_rate: float = 1000,
+    max_iter: int | None = None,
     rng: SeedLike | RNGLike | None = None,
     use_fast_tsne: bool = False,
     n_jobs: int | None = None,
@@ -106,6 +107,11 @@ def tsne(  # noqa: PLR0913
         optimization, the early exaggeration factor or the learning rate
         might be too high. If the cost function gets stuck in a bad local
         minimum increasing the learning rate helps sometimes.
+    max_iter
+        Maximum number of optimization iterations.
+        Large datasets may need more than the default to converge.
+        `None` means using the default of the t-SNE implementation
+        (1000 for both *scikit-learn* and Multicore-tSNE_).
     {rng}
     n_jobs
         Number of jobs for parallel computation.
@@ -160,13 +166,19 @@ def tsne(  # noqa: PLR0913
             msg = "Could not import 'MulticoreTSNE'. Falling back to scikit-learn."
             warn(msg, ImportWarning)
         else:
-            tsne = TSNE(**params_sklearn)
+            params_multicore = params_sklearn.copy()
+            if max_iter is not None:
+                # MulticoreTSNE uses sklearn’s old name for this parameter
+                params_multicore["n_iter"] = max_iter
+            tsne = TSNE(**params_multicore)
             logg.info("    using the 'MulticoreTSNE' package by Ulyanov (2017)")
             # need to transform to float64 for MulticoreTSNE...
             x_tsne = tsne.fit_transform(x.astype("float64"))
     if use_fast_tsne is False:  # In case MultiCore failed to import
         from sklearn.manifold import TSNE
 
+        if max_iter is not None:
+            params_sklearn["max_iter"] = max_iter
         # unfortunately, sklearn does not allow to set a minimum number
         # of iterations for barnes-hut tSNE
         tsne = TSNE(**params_sklearn)
@@ -178,6 +190,7 @@ def tsne(  # noqa: PLR0913
         perplexity=perplexity,
         early_exaggeration=early_exaggeration,
         learning_rate=learning_rate,
+        max_iter=max_iter,
         n_jobs=n_jobs,
         metric=metric,
         **_use_to_uns(use, use_rep, rep=True),

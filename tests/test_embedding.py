@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import sys
 from functools import partial
+from types import ModuleType
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -48,6 +50,50 @@ def test_tsne(*, out: str | bool, key_obsm: str, key_uns: str):
     assert euclidean1.uns["tsne"]["params"]["metric"] == "euclidean"
     assert euclidean2.uns[key_uns]["params"]["metric"] == "euclidean"
     assert cosine.uns["tsne"]["params"]["metric"] == "cosine"
+
+
+def test_tsne_max_iter() -> None:
+    pbmc = pbmc68k_reduced()[:200].copy()
+
+    default, explicit_default, short = (pbmc.copy() for _ in range(3))
+    sc.tl.tsne(default)
+    sc.tl.tsne(explicit_default, max_iter=1000)
+    sc.tl.tsne(short, max_iter=250)
+
+    # `None` keeps sklearn’s default of 1000 iterations
+    np.testing.assert_equal(default.obsm["X_tsne"], explicit_default.obsm["X_tsne"])
+    # `max_iter` reaches sklearn
+    assert not np.array_equal(default.obsm["X_tsne"], short.obsm["X_tsne"])
+
+    # Params are recorded only when set
+    assert "max_iter" not in default.uns["tsne"]["params"]
+    assert short.uns["tsne"]["params"]["max_iter"] == 250
+
+
+@pytest.mark.parametrize("max_iter", [None, 300])
+def test_tsne_max_iter_multicore(
+    monkeypatch: pytest.MonkeyPatch, max_iter: int | None
+) -> None:
+    """MulticoreTSNE is called with `n_iter`, its name for `max_iter`."""
+    seen: dict[str, object] = {}
+
+    class FakeMulticoreTSNE:
+        def __init__(self, **kwargs: object) -> None:
+            seen.update(kwargs)
+
+        def fit_transform(self, x: np.ndarray) -> np.ndarray:
+            return np.zeros((x.shape[0], 2))
+
+    module = ModuleType("MulticoreTSNE")
+    module.MulticoreTSNE = FakeMulticoreTSNE
+    monkeypatch.setitem(sys.modules, "MulticoreTSNE", module)
+
+    pbmc = pbmc68k_reduced()[:200].copy()
+    with pytest.warns(FutureWarning, match=r"use_fast_tsne"):
+        sc.tl.tsne(pbmc, use_fast_tsne=True, max_iter=max_iter)
+
+    assert "max_iter" not in seen
+    assert seen.get("n_iter") == max_iter
 
 
 @pytest.mark.parametrize(
