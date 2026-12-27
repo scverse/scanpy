@@ -159,6 +159,77 @@ def test_obs_df(adata: AnnData):
     pd.testing.assert_index_equal(df.index, adata.obs_names)
 
 
+def test_df_mapping(adata: AnnData):
+    from anndata.acc import A
+
+    adata.obsm["eye"] = np.eye(2, dtype=int)
+    res = sc.get.df(
+        adata,
+        {
+            "cell_obs": A.obs["obs1"],
+            "gene_expr": A.X[:, "gene1"],
+            "eye_col0": A.obsm["eye"][:, 0],
+        },
+    )
+    expected = pd.DataFrame(
+        {"cell_obs": [0, 1], "gene_expr": [1, 1], "eye_col0": [1, 0]},
+        index=adata.obs_names,
+    )
+    pd.testing.assert_frame_equal(res, expected)
+
+
+def test_df_mapping_var(adata: AnnData):
+    from anndata.acc import A
+
+    adata.varm["pcs"] = np.eye(2, dtype=float)
+    res = sc.get.df(
+        adata,
+        {
+            "symbols": A.var["gene_symbols"],
+            "pc0": A.varm["pcs"][:, 0],
+        },
+        dim="var",
+    )
+    expected = pd.DataFrame(
+        {"symbols": ["genesymbol1", "genesymbol2"], "pc0": [1.0, 0.0]},
+        index=adata.var_names,
+    )
+    pd.testing.assert_frame_equal(res, expected)
+
+
+def test_df_iterable_same_source(adata: AnnData):
+    from anndata.acc import A
+
+    res = sc.get.df(adata, [A.obs["obs1"], A.obs["obs2"]])
+    expected = pd.DataFrame(
+        {"obs1": [0, 1], "obs2": ["a", "b"]},
+        index=adata.obs_names,
+    )
+    pd.testing.assert_frame_equal(res, expected)
+
+
+def test_df_iterable_multisource_error(adata: AnnData):
+    from anndata.acc import A
+
+    with pytest.raises(ValueError, match="Pass a mapping"):
+        sc.get.df(adata, [A.obs["obs1"], A.var["gene_symbols"]])
+
+
+def test_df_dimension_mismatch_error(adata: AnnData):
+    from anndata.acc import A
+
+    with pytest.raises(ValueError, match="expected dimension"):
+        sc.get.df(adata, {"col": A.var["gene_symbols"]}, dim="obs")
+
+
+def test_df_collision_error(adata: AnnData):
+    from anndata.acc import A
+
+    adata.obsm["sub_df"] = pd.DataFrame({"colA": [1, 2]}, index=adata.obs_names)
+    with pytest.raises(ValueError, match="Duplicate column name"):
+        sc.get.df(adata, {"colA": A.obs["obs1"], "extra": A.obsm["sub_df"]})
+
+
 def test_repeated_gene_symbols():
     """Gene symbols column allows repeats, but we can't unambiguously get data for these values."""
     gene_symbols = [f"symbol_{i}" for i in ["a", "b", "b", "c"]]
