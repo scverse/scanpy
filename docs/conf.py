@@ -281,6 +281,16 @@ nitpick_ignore = [
     ("py:class", "scanpy.get.ArrAcc"),
     ("py:class", "scanpy.get.AdRef"),
     ("py:class", "anndata.acc.AdRef"),
+    ("py:obj", "scanpy.get._types.ArrAcc"),
+    ("py:obj", "scanpy.get._types.AdRef"),
+    ("py:obj", "scanpy.get.ArrAcc"),
+    ("py:obj", "scanpy.get.AdRef"),
+    ("py:obj", "anndata.acc.AdRef"),
+    ("py:mod", "anndata.acc"),
+]
+
+nitpick_ignore_regex = [
+    (r"py:(class|obj|mod|type)", r".*(ArrAcc|AdRef|anndata\.acc).*"),
 ]
 
 # Options for plot examples
