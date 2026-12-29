@@ -159,6 +159,7 @@ def test_obs_df(adata: AnnData):
     pd.testing.assert_index_equal(df.index, adata.obs_names)
 
 
+@needs.anndata_acc
 def test_df_mapping(adata: AnnData):
     from anndata.acc import A
 
@@ -178,6 +179,7 @@ def test_df_mapping(adata: AnnData):
     pd.testing.assert_frame_equal(res, expected)
 
 
+@needs.anndata_acc
 def test_df_mapping_var(adata: AnnData):
     from anndata.acc import A
 
@@ -197,6 +199,7 @@ def test_df_mapping_var(adata: AnnData):
     pd.testing.assert_frame_equal(res, expected)
 
 
+@needs.anndata_acc
 def test_df_iterable_same_source(adata: AnnData):
     from anndata.acc import A
 
@@ -208,6 +211,7 @@ def test_df_iterable_same_source(adata: AnnData):
     pd.testing.assert_frame_equal(res, expected)
 
 
+@needs.anndata_acc
 def test_df_iterable_multisource_error(adata: AnnData):
     from anndata.acc import A
 
@@ -215,6 +219,7 @@ def test_df_iterable_multisource_error(adata: AnnData):
         sc.get.df(adata, [A.obs["obs1"], A.var["gene_symbols"]])
 
 
+@needs.anndata_acc
 def test_df_dimension_mismatch_error(adata: AnnData):
     from anndata.acc import A
 
@@ -222,6 +227,7 @@ def test_df_dimension_mismatch_error(adata: AnnData):
         sc.get.df(adata, {"col": A.var["gene_symbols"]}, dim="obs")
 
 
+@needs.anndata_acc
 def test_df_collision_error(adata: AnnData):
     from anndata.acc import A
 

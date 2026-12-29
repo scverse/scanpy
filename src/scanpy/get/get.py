@@ -255,7 +255,7 @@ def _dim_for_acc(
                 return next(iter(resolved.dims))
             if isinstance(resolved, MultiAcc | GraphAcc):
                 return resolved.dim
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, ImportError):
             pass
         return "obs" if acc in adata.obs else "var" if acc in adata.var else None
     return None
@@ -328,7 +328,11 @@ def _extract_chunk(
         elif target_dim == "var" and acc in adata.var:
             val = adata.var[acc]
         else:
-            from anndata.acc import A
+            try:
+                from anndata.acc import A
+            except ImportError:
+                msg = "anndata>=0.13.3 is required for anndata.acc accessor extraction"
+                raise ImportError(msg) from None
 
             val = adata[A.resolve(acc)]
     else:
@@ -358,7 +362,7 @@ def df(
           inferred from the index (`['CD8A', 'CD8B']`). If references point into different sources
           or have multiple columns, names must be explicitly provided via a mapping.
     dim
-        Expected alignment dimension (:literal:`"obs"` or :literal:`"var"`). If `None`,
+        Expected alignment dimension (``"obs"`` or ``"var"``). If ``None``,
         inferred from the accessors. All extracted values must align along the same dimension.
 
     Returns
