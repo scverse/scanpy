@@ -231,9 +231,8 @@ def test_df_dimension_mismatch_error(adata: AnnData):
 def test_df_collision_error(adata: AnnData):
     from anndata.acc import A
 
-    adata.obsm["sub_df"] = pd.DataFrame({"colA": [1, 2]}, index=adata.obs_names)
     with pytest.raises(ValueError, match="Duplicate column name"):
-        sc.get.df(adata, {"colA": A.obs["obs1"], "extra": A.obsm["sub_df"]})
+        sc.get.df(adata, [A.obs["obs1"], A.obs["obs1"]])
 
 
 def test_repeated_gene_symbols():
