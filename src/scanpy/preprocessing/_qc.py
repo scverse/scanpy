@@ -148,14 +148,32 @@ def _sparse_qc_stats(x: CSRBase | CSCBase, qc_masks: dict[str, NDArray[np.bool]]
         obs_nnz = np.empty(n_obs, dtype=x.indptr.dtype)
         var_nnz = np.zeros(n_vars, dtype=np.int32 if n_obs < 2**31 else np.int64)
         _csr_nnz_and_qc(
-            x.indptr, x.indices, x.data, n_obs, n_qc, qc_bits, has_zero, obs_nnz, var_nnz, qc_sums
+            x.indptr,
+            x.indices,
+            x.data,
+            n_obs,
+            n_qc,
+            qc_bits,
+            has_zero,
+            obs_nnz,
+            var_nnz,
+            qc_sums,
         )
         var_nnz = var_nnz.astype(np.int64, copy=False)
     else:
         var_nnz = np.empty(n_vars, dtype=x.indptr.dtype)
         obs_nnz = np.zeros(n_obs, dtype=np.int32 if n_vars < 2**31 else np.int64)
         _csc_nnz_and_qc(
-            x.indptr, x.indices, x.data, n_vars, n_qc, qc_bits, has_zero, obs_nnz, var_nnz, qc_sums
+            x.indptr,
+            x.indices,
+            x.data,
+            n_vars,
+            n_qc,
+            qc_bits,
+            has_zero,
+            obs_nnz,
+            var_nnz,
+            qc_sums,
         )
         obs_nnz = obs_nnz.astype(np.int64, copy=False)
     qc_totals = {name: qc_sums[q] for q, name in enumerate(qc_masks)}
@@ -345,9 +363,10 @@ def describe_var(
     if _precomputed is not None:
         var_nnz, total_counts = _precomputed
     else:
-        var_nnz, total_counts = materialize_as_ndarray(
-            (axis_nnz(x, axis=0), stats.sum(x, axis=0))
-        )
+        var_nnz, total_counts = materialize_as_ndarray((
+            axis_nnz(x, axis=0),
+            stats.sum(x, axis=0),
+        ))
     mean_counts = (
         total_counts / x.shape[0]
         if x.shape[0] > 0
