@@ -235,6 +235,55 @@ def test_df_collision_error(adata: AnnData):
         sc.get.df(adata, [A.obs["obs1"], A.obs["obs1"]])
 
 
+def test_df_strings(adata: AnnData):
+    res = sc.get.df(adata, {"o1": "obs1", "o2": "obs2"})
+    expected = pd.DataFrame(
+        {"o1": [0, 1], "o2": ["a", "b"]},
+        index=adata.obs_names,
+    )
+    pd.testing.assert_frame_equal(res, expected)
+
+    res_iter = sc.get.df(adata, ["obs1", "obs2"])
+    expected_iter = pd.DataFrame(
+        {"obs1": [0, 1], "obs2": ["a", "b"]},
+        index=adata.obs_names,
+    )
+    pd.testing.assert_frame_equal(res_iter, expected_iter)
+
+
+def test_df_var_strings(adata: AnnData):
+    res = sc.get.df(adata, {"sym": "gene_symbols"}, dim="var")
+    expected = pd.DataFrame(
+        {"sym": ["genesymbol1", "genesymbol2"]},
+        index=adata.var_names,
+    )
+    pd.testing.assert_frame_equal(res, expected)
+
+
+def test_df_empty(adata: AnnData):
+    res = sc.get.df(adata, {})
+    expected = pd.DataFrame(index=adata.obs_names)
+    pd.testing.assert_frame_equal(res, expected)
+
+
+def test_df_invalid_type(adata: AnnData):
+    with pytest.raises(TypeError, match="must be a Mapping or an Iterable"):
+        sc.get.df(adata, 42)
+
+
+@needs.anndata_acc
+def test_df_multidim_array(adata: AnnData):
+    from anndata.acc import A
+
+    adata.obsm["mat"] = np.array([[1.0, 2.0], [3.0, 4.0]])
+    res = sc.get.df(adata, {"matrix": A.obsm["mat"]})
+    expected = pd.DataFrame(
+        {"matrix_0": [1.0, 3.0], "matrix_1": [2.0, 4.0]},
+        index=adata.obs_names,
+    )
+    pd.testing.assert_frame_equal(res, expected)
+
+
 def test_repeated_gene_symbols():
     """Gene symbols column allows repeats, but we can't unambiguously get data for these values."""
     gene_symbols = [f"symbol_{i}" for i in ["a", "b", "b", "c"]]

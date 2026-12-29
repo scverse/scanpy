@@ -276,6 +276,11 @@ nitpick_ignore = [
     ("py:class", "scanpy.tools._types.DensmapMethodKwds"),
     ("py:class", "scanpy._settings.presets.Default"),
     ("py:class", "scanpy_v1_plotting._compat.Default"),
+    ("py:class", "scanpy.get._types.ArrAcc"),
+    ("py:class", "scanpy.get._types.AdRef"),
+    ("py:class", "scanpy.get.ArrAcc"),
+    ("py:class", "scanpy.get.AdRef"),
+    ("py:class", "anndata.acc.AdRef"),
 ]
 
 # Options for plot examples
