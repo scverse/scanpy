@@ -120,6 +120,53 @@ def test_correctness(metric, size, expected) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "sparse_cls",
+    [
+        pytest.param(sparse.csr_matrix, id="csr_matrix"),  # noqa: TID251
+        pytest.param(sparse.csr_array, id="csr_array"),  # noqa: TID251
+        pytest.param(sparse.csc_matrix, id="csc_matrix"),  # noqa: TID251
+    ],
+)
+def test_gearys_c_sparse_large_offset(sparse_cls) -> None:
+    """Regression test for scverse/scanpy#4655 (catastrophic cancellation in sparse denom)."""
+    graph = sparse.csr_matrix([[0.0, 1.0, 0.0], [1.0, 0.0, 1.0], [0.0, 1.0, 0.0]])  # noqa: TID251
+
+    # Large constant offset relative to spread (exact #4655 repro: C == 0.5)
+    vals_offset = np.array([[100000001.0, 100000002.0, 100000003.0]])
+    res_dense = sc.metrics.gearys_c(graph, vals_offset)
+    res_sparse = sc.metrics.gearys_c(graph, sparse_cls(vals_offset))
+    np.testing.assert_allclose(res_dense, [0.5])
+    np.testing.assert_allclose(res_sparse, res_dense)
+
+    # Sparse vector with implicit zeros and large offset, plus explicit stored zero
+    vals_sparse = np.array([[1e8, 0.0, 1e8 + 2.0]])
+    expected_sparse = sc.metrics.gearys_c(graph, vals_sparse)
+    np.testing.assert_allclose(
+        sc.metrics.gearys_c(graph, sparse_cls(vals_sparse)), expected_sparse
+    )
+    csr_explicit_zero = sparse.csr_matrix(  # noqa: TID251
+        (np.array([1e8, 0.0, 1e8 + 2.0]), np.array([0, 1, 2]), np.array([0, 3])),
+        shape=(1, 3),
+    )
+    np.testing.assert_allclose(
+        sc.metrics.gearys_c(graph, csr_explicit_zero), expected_sparse
+    )
+
+    # Constant large-offset vector matches dense NaN behavior
+    vals_const = np.array([[1e8, 1e8, 1e8], [1e8 + 0.1, 1e8 + 0.1, 1e8 + 0.1]])
+    with pytest.warns(
+        UserWarning, match=r"2 variables were constant, will return nan for these"
+    ):
+        const_dense = sc.metrics.gearys_c(graph, vals_const)
+    with pytest.warns(
+        UserWarning, match=r"2 variables were constant, will return nan for these"
+    ):
+        const_sparse = sc.metrics.gearys_c(graph, sparse_cls(vals_const))
+    np.testing.assert_array_equal(const_dense, [np.nan, np.nan])
+    np.testing.assert_array_equal(const_sparse, const_dense)
+
+
 @pytest.mark.usefixtures("_threading")
 @pytest.mark.parametrize(
     "array_type", [*ARRAY_TYPES, pytest.param(sparse.coo_matrix, id="scipy_coo")]
