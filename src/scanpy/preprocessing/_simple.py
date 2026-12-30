@@ -18,7 +18,6 @@ from fast_array_utils import stats
 from fast_array_utils.conv import to_dense
 from fast_array_utils.numba import njit
 from fast_array_utils.types import HasArrayNamespace
-from numpy._typing._array_like import NDArray
 from pandas.api.types import CategoricalDtype
 from scverse_misc import Deprecation, deprecated_arg
 from sklearn.utils import check_array
