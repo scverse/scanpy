@@ -51,55 +51,92 @@ type QcVars = (
 )
 
 
-@numba.njit(cache=True, nogil=True, boundscheck=False)
-def _csr_nnz_and_qc(
-    indptr, indices, data, n_obs, n_qc, qc_bits, has_zero, obs_nnz, var_nnz, qc_sums
+@njit
+def _csr_nnz_only(indptr, indices, obs_nnz, var_nnz):
+    for i in range(obs_nnz.shape[0]):
+        obs_nnz[i] = indptr[i + 1] - indptr[i]
+    for k in range(indices.shape[0]):
+        var_nnz[indices[k]] += 1
+
+
+@njit
+def _csr_nnz_and_qc_nonzero(
+    indptr, indices, data, qc_bits, *, obs_nnz, var_nnz, qc_sums
 ):
-    if not has_zero and n_qc == 0:
-        for i in range(n_obs):
-            obs_nnz[i] = indptr[i + 1] - indptr[i]
-        for k in range(indices.shape[0]):
-            var_nnz[indices[k]] += 1
-    elif not has_zero:
-        for i in range(n_obs):
-            start, end = indptr[i], indptr[i + 1]
-            obs_nnz[i] = end - start
-            for k in range(start, end):
-                j = indices[k]
-                var_nnz[j] += 1
+    n_obs = obs_nnz.shape[0]
+    n_qc = qc_sums.shape[0]
+    for i in range(n_obs):
+        start, end = indptr[i], indptr[i + 1]
+        obs_nnz[i] = end - start
+        for k in range(start, end):
+            j = indices[k]
+            var_nnz[j] += 1
+            bits = np.uint64(qc_bits[j])
+            if bits != 0:
+                v = data[k]
+                for q in range(n_qc):
+                    if (bits >> np.uint64(q)) & np.uint64(1):
+                        qc_sums[q, i] += v
+
+
+@njit
+def _csr_nnz_and_qc_with_zero(
+    indptr, indices, data, qc_bits, *, obs_nnz, var_nnz, qc_sums
+):
+    n_obs = obs_nnz.shape[0]
+    n_qc = qc_sums.shape[0]
+    for i in range(n_obs):
+        start, end = indptr[i], indptr[i + 1]
+        nz = 0
+        for k in range(start, end):
+            v = data[k]
+            if v == 0:
+                continue
+            j = indices[k]
+            nz += 1
+            var_nnz[j] += 1
+            if n_qc > 0:
                 bits = np.uint64(qc_bits[j])
                 if bits != 0:
-                    v = data[k]
-                    if n_qc == 1:
-                        qc_sums[0, i] += v
-                    else:
-                        for q in range(n_qc):
-                            if (bits >> np.uint64(q)) & np.uint64(1):
-                                qc_sums[q, i] += v
-    else:
-        for i in range(n_obs):
-            start, end = indptr[i], indptr[i + 1]
-            nz = 0
-            for k in range(start, end):
-                v = data[k]
-                if v == 0:
-                    continue
-                j = indices[k]
-                nz += 1
-                var_nnz[j] += 1
-                if n_qc > 0:
-                    bits = np.uint64(qc_bits[j])
-                    if bits != 0:
-                        for q in range(n_qc):
-                            if (bits >> np.uint64(q)) & np.uint64(1):
-                                qc_sums[q, i] += v
-            obs_nnz[i] = nz
+                    for q in range(n_qc):
+                        if (bits >> np.uint64(q)) & np.uint64(1):
+                            qc_sums[q, i] += v
+        obs_nnz[i] = nz
 
 
-@numba.njit(cache=True, nogil=True, boundscheck=False)
-def _csc_nnz_and_qc(
-    indptr, indices, data, n_vars, n_qc, qc_bits, has_zero, obs_nnz, var_nnz, qc_sums
+def _csr_nnz_and_qc(
+    indptr, indices, data, qc_bits, *, has_zero, obs_nnz, var_nnz, qc_sums
 ):
+    if not has_zero and qc_sums.shape[0] == 0:
+        _csr_nnz_only(indptr, indices, obs_nnz, var_nnz)
+    elif not has_zero:
+        _csr_nnz_and_qc_nonzero(
+            indptr,
+            indices,
+            data,
+            qc_bits,
+            obs_nnz=obs_nnz,
+            var_nnz=var_nnz,
+            qc_sums=qc_sums,
+        )
+    else:
+        _csr_nnz_and_qc_with_zero(
+            indptr,
+            indices,
+            data,
+            qc_bits,
+            obs_nnz=obs_nnz,
+            var_nnz=var_nnz,
+            qc_sums=qc_sums,
+        )
+
+
+@njit
+def _csc_nnz_and_qc(
+    indptr, indices, data, qc_bits, *, has_zero, obs_nnz, var_nnz, qc_sums
+):
+    n_vars = var_nnz.shape[0]
+    n_qc = qc_sums.shape[0]
     for j in range(n_vars):
         start, end = indptr[j], indptr[j + 1]
         bits = np.uint64(qc_bits[j]) if n_qc > 0 else np.uint64(0)
@@ -126,9 +163,13 @@ def _csc_nnz_and_qc(
 def _sparse_qc_stats(x: CSRBase | CSCBase, qc_masks: dict[str, NDArray[np.bool]]):
     """Compute obs/var nnz, sums, and qc_var sums for CSR/CSC without slicing copies."""
     n_qc = len(qc_masks)
-    if n_qc > 64 or not (
-        np.issubdtype(x.dtype, np.integer)
-        or x.dtype in (np.float32, np.float64, np.bool_)
+    if (
+        n_qc > 64
+        or not (
+            np.issubdtype(x.dtype, np.integer)
+            or x.dtype in (np.float32, np.float64, np.bool)
+        )
+        or any(not np.issubdtype(m.dtype, np.bool) for m in qc_masks.values())
     ):
         return None
     x.sum_duplicates()
@@ -142,7 +183,9 @@ def _sparse_qc_stats(x: CSRBase | CSCBase, qc_masks: dict[str, NDArray[np.bool]]
         bits_dtype = np.uint8 if n_qc <= 8 else np.uint64
         qc_bits = np.zeros(n_vars, dtype=bits_dtype)
         for q, mask in enumerate(qc_masks.values()):
-            qc_bits |= np.asarray(mask, dtype=bits_dtype) << bits_dtype(q)
+            qc_bits |= np.asarray(mask, dtype=np.bool).astype(bits_dtype) << bits_dtype(
+                q
+            )
     qc_sums = np.zeros((n_qc, n_obs), dtype=obs_sum.dtype)
     if isinstance(x, CSRBase):
         obs_nnz = np.empty(n_obs, dtype=x.indptr.dtype)
@@ -151,13 +194,11 @@ def _sparse_qc_stats(x: CSRBase | CSCBase, qc_masks: dict[str, NDArray[np.bool]]
             x.indptr,
             x.indices,
             x.data,
-            n_obs,
-            n_qc,
             qc_bits,
-            has_zero,
-            obs_nnz,
-            var_nnz,
-            qc_sums,
+            has_zero=has_zero,
+            obs_nnz=obs_nnz,
+            var_nnz=var_nnz,
+            qc_sums=qc_sums,
         )
         var_nnz = var_nnz.astype(np.int64, copy=False)
     else:
@@ -167,17 +208,21 @@ def _sparse_qc_stats(x: CSRBase | CSCBase, qc_masks: dict[str, NDArray[np.bool]]
             x.indptr,
             x.indices,
             x.data,
-            n_vars,
-            n_qc,
             qc_bits,
-            has_zero,
-            obs_nnz,
-            var_nnz,
-            qc_sums,
+            has_zero=has_zero,
+            obs_nnz=obs_nnz,
+            var_nnz=var_nnz,
+            qc_sums=qc_sums,
         )
         obs_nnz = obs_nnz.astype(np.int64, copy=False)
     qc_totals = {name: qc_sums[q] for q, name in enumerate(qc_masks)}
     return (obs_nnz, obs_sum, qc_totals), (var_nnz, var_sum)
+
+
+def _obs_counts(x, precomputed):
+    if precomputed is not None:
+        return precomputed
+    return materialize_as_ndarray(axis_nnz(x, axis=1)), stats.sum(x, axis=1), None
 
 
 def _qc_masks(adata: AnnData, qc_vars: QcVars) -> dict[str, NDArray[np.bool]]:
@@ -263,12 +308,7 @@ def describe_obs(  # noqa: PLR0913
         if isinstance(x, CSBase):
             x.eliminate_zeros()
     obs_metrics = pd.DataFrame(index=adata.obs_names)
-    if _precomputed is not None:
-        obs_nnz, total_counts, qc_totals = _precomputed
-    else:
-        obs_nnz = materialize_as_ndarray(axis_nnz(x, axis=1))
-        total_counts = stats.sum(x, axis=1)
-        qc_totals = None
+    obs_nnz, total_counts, qc_totals = _obs_counts(x, _precomputed)
     obs_metrics[f"n_{var_type}_by_{expr_type}"] = obs_nnz
     if log1p:
         obs_metrics[f"log1p_n_{var_type}_by_{expr_type}"] = np.log1p(
