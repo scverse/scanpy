@@ -65,6 +65,13 @@ def test_marker_overlap_subsetting():
     assert t6["c0"]["type 1"] == 2.0
     assert t7["c0"]["type 1"] == 1.0
 
+    # the significant genes don’t need to be the first ones
+    test_data.uns["rank_genes_groups"]["pvals_adj"]["c0"] = [0.6, 0.6, 0.001, 0.6, 0.6]
+    t8 = sc.tl.marker_gene_overlap(test_data, marker_genes, adj_pval_threshold=0.01)
+
+    assert t8["c0"]["type 1"] == 1.0
+    assert t8["c0"]["type 2"] == 0.0
+
 
 def test_marker_overlap_out():
     """Results are returned by default, writing isn’t implemented."""
