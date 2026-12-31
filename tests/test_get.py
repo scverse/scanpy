@@ -125,7 +125,7 @@ def test_obs_df(adata: AnnData):
     )
     # test only var
     pd.testing.assert_frame_equal(
-        sc.get.obs_df(adata, keys=["gene1", "gene2"]),
+        sc.get.obs_df(adata, keys=adata.var_names),
         pd.DataFrame({"gene1": [1, 1], "gene2": [1, 1]}, index=adata.obs_names),
     )
     pd.testing.assert_frame_equal(
@@ -263,7 +263,7 @@ def test_var_df(adata: AnnData):
     )
     # test only cells
     pd.testing.assert_frame_equal(
-        sc.get.var_df(adata, keys=["cell1", "cell2"]),
+        sc.get.var_df(adata, keys=adata.obs_names),
         pd.DataFrame(
             {"cell1": [1, 1], "cell2": [1, 1]},
             index=adata.var_names,
