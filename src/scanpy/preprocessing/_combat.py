@@ -232,10 +232,10 @@ def combat(
 
     logg.info("Adjusting data\n")
     _remove_batch_effects(s_data, batch_design, batch_info, gamma_star, delta_star)
-    bayesdata = s_data * np.sqrt(var_pooled) + stand_mean
+    corrected = s_data.to_numpy() * np.sqrt(var_pooled) + stand_mean
 
     # put back into the adata object or return
-    x = bayesdata.to_numpy().transpose()
+    x = corrected.transpose()
     return _write_out(adata, x, out=out, use=use)
 
 
