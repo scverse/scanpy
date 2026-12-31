@@ -196,6 +196,13 @@ def test_clip(*, zero_center: bool) -> None:
             None, X_original, X_scaled_original, X_scaled_original_clipped, id="no_mask"
         ),
         pytest.param(
+            np.ones(len(X_original), dtype=bool),
+            X_original,
+            X_scaled_original,
+            X_scaled_original_clipped,
+            id="all_rows",
+        ),
+        pytest.param(
             np.array((0, 0, 1, 1, 1, 0, 0), dtype=bool),
             X_for_mask,
             X_scaled_for_mask,
