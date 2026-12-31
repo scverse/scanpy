@@ -5,13 +5,15 @@ Compositions of these functions are found in sc.preprocess.recipes.
 
 from __future__ import annotations
 
+import operator
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from functools import singledispatch
+from functools import reduce, singledispatch
 from typing import TYPE_CHECKING, overload
 
 import numba
 import numpy as np
+import pandas as pd
 from anndata import AnnData
 from array_api_compat import array_namespace
 from fast_array_utils import stats
@@ -67,7 +69,6 @@ if TYPE_CHECKING:
     from numbers import Number
     from typing import Literal, Self
 
-    import pandas as pd
     from numpy.typing import NDArray
 
     from .._utils.random import RNGLike, SeedLike
@@ -230,6 +231,62 @@ def filter_cells(
     return cell_subset, number_per_cell
 
 
+def _filter_genes_array(
+    data: CSBase | np.ndarray | DaskArray,
+    *,
+    min_number: int | None,
+    max_number: int | None,
+    count_cells: bool,
+    batches: pd.Categorical | None = None,
+) -> tuple[np.ndarray | DaskArray, np.ndarray | DaskArray]:
+    x = data > 0 if count_cells else data
+    if batches is None or len(batches.categories) == 0:
+        number_per_gene = stats.sum(x, axis=0)
+        gene_subset = (
+            number_per_gene >= min_number
+            if min_number is not None
+            else number_per_gene <= max_number
+        )
+        return gene_subset, number_per_gene
+
+    batch_numbers = [
+        stats.sum(x[batches.codes == code], axis=0)
+        for code in range(len(batches.categories))
+    ]
+    batch_masks = [
+        n >= min_number if min_number is not None else n <= max_number
+        for n in batch_numbers
+    ]
+    return reduce(operator.and_, batch_masks), reduce(operator.add, batch_numbers)
+
+
+def _log_filtered_genes(
+    gene_subset: np.ndarray | DaskArray,
+    *,
+    min_counts: int | None = None,
+    min_cells: int | None = None,
+    max_counts: int | None = None,
+    max_cells: int | None = None,
+    batch: AdRef | str | None = None,
+) -> None:
+    s = stats.sum(~gene_subset)
+    if s > 0:
+        msg = f"filtered out {s} genes that are detected "
+        if min_cells is not None or min_counts is not None:
+            msg += "in less than "
+            msg += (
+                f"{min_cells} cells" if min_counts is None else f"{min_counts} counts"
+            )
+        if max_cells is not None or max_counts is not None:
+            msg += "in more than "
+            msg += (
+                f"{max_cells} cells" if max_counts is None else f"{max_counts} counts"
+            )
+        if batch is not None:
+            msg += f" in at least one batch of {batch!r}"
+        logg.info(msg)
+
+
 @deprecated_arg(
     "inplace", Deprecation("1.13.0", "Use `out=True` instead of `inplace=False`.")
 )
@@ -240,16 +297,18 @@ def filter_genes(
     min_cells: int | None = None,
     max_counts: int | None = None,
     max_cells: int | None = None,
+    batch: AdRef | str | None = None,
     out: VecRef | bool = False,
     copy: bool = False,
     # deprecated
     inplace: bool = True,
 ) -> AnnData | tuple[np.ndarray, np.ndarray] | None:
-    """Filter genes based on number of cells or counts.
+    r"""Filter genes based on number of cells or counts.
 
     Keep genes that have at least `min_counts` counts or are expressed in at
     least `min_cells` cells or have at most `max_counts` counts or are expressed
-    in at most `max_cells` cells.
+    in at most `max_cells` cells. If `batch` is provided, the threshold must be
+    satisfied in every batch.
 
     Only provide one of the optional parameters `min_counts`, `min_cells`,
     `max_counts`, `max_cells` per call.
@@ -269,6 +328,12 @@ def filter_genes(
         Maximum number of counts required for a gene to pass filtering.
     max_cells
         Maximum number of cells expressed required for a gene to pass filtering.
+    batch
+        The annotation that differentiates among experiments/batches,
+        e.g. `A.obs['batch']`.
+        :class:`str`\ s are :meth:`anndata.acc.AdAcc.resolve`\ d, e.g. `'obs.batch'`.
+        If provided, a gene is kept only if it satisfies the threshold in every batch.
+        Only valid when `data` is an :class:`~anndata.AnnData`.
     out
         Where to write the counts per gene (see below), e.g. `A.var['n_cells']`.
         If :data:`True`, return the mask and counts instead of subsetting `data` and writing them.
@@ -303,19 +368,42 @@ def filter_genes(
         )
         raise ValueError(msg)
 
+    min_number = min_counts if min_cells is None else min_cells
+    max_number = max_counts if max_cells is None else max_cells
+    count_cells = min_cells is not None or max_cells is not None
+
     if isinstance(data, AnnData):
         raise_not_implemented_error_if_backed_type(data.X, "filter_genes")
+        batches: pd.Categorical | None = None
+        if batch is not None:
+            batches = pd.Categorical(
+                _get_vec(data, batch, dim="obs")
+            ).remove_unused_categories()
+            if n_missing := int((batches.codes < 0).sum()):
+                msg = (
+                    f"Batch vector {batch!r} has missing values in "
+                    f"{n_missing} cells. Drop those cells or assign them to a batch."
+                )
+                raise ValueError(msg)
         adata = data.copy() if copy else data
         gene_subset, number = materialize_as_ndarray(
-            filter_genes(
+            _filter_genes_array(
                 adata.X,
-                min_cells=min_cells,
-                min_counts=min_counts,
-                max_cells=max_cells,
-                max_counts=max_counts,
+                min_number=min_number,
+                max_number=max_number,
+                count_cells=count_cells,
+                batches=batches,
             )
         )
-        col = "n_counts" if min_cells is None and max_cells is None else "n_cells"
+        _log_filtered_genes(
+            gene_subset,
+            min_cells=min_cells,
+            min_counts=min_counts,
+            max_cells=max_cells,
+            max_counts=max_counts,
+            batch=batch,
+        )
+        col = "n_cells" if count_cells else "n_counts"
         key = _out_key(out, None, kind="var", default=col)
         if key is True:
             return gene_subset, number
@@ -323,30 +411,20 @@ def filter_genes(
         adata._inplace_subset_var(gene_subset)
         return adata if copy else None
 
-    min_number = min_counts if min_cells is None else min_cells
-    max_number = max_counts if max_cells is None else max_cells
-    number_per_gene = stats.sum(
-        data if min_cells is None and max_cells is None else data > 0, axis=0
+    check_array_function_arguments(batch=batch)
+    gene_subset, number_per_gene = _filter_genes_array(
+        data,
+        min_number=min_number,
+        max_number=max_number,
+        count_cells=count_cells,
     )
-    if min_number is not None:
-        gene_subset = number_per_gene >= min_number
-    if max_number is not None:
-        gene_subset = number_per_gene <= max_number
-
-    s = stats.sum(~gene_subset)
-    if s > 0:
-        msg = f"filtered out {s} genes that are detected "
-        if min_cells is not None or min_counts is not None:
-            msg += "in less than "
-            msg += (
-                f"{min_cells} cells" if min_counts is None else f"{min_counts} counts"
-            )
-        if max_cells is not None or max_counts is not None:
-            msg += "in more than "
-            msg += (
-                f"{max_cells} cells" if max_counts is None else f"{max_counts} counts"
-            )
-        logg.info(msg)
+    _log_filtered_genes(
+        gene_subset,
+        min_cells=min_cells,
+        min_counts=min_counts,
+        max_cells=max_cells,
+        max_counts=max_counts,
+    )
     return gene_subset, number_per_gene
 
 
