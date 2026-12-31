@@ -321,7 +321,7 @@ def obs_df(
         df = pd.concat([df, adata.obs[obs_cols]], axis=1)
 
     # reorder columns to given order (including duplicates keys if present)
-    if keys:
+    if len(keys) > 0:
         df = df[keys]
 
     for k, idx in obsm_keys:
@@ -397,7 +397,7 @@ def var_df(
         df = pd.concat([df, adata.var[var_cols]], axis=1)
 
     # reorder columns to given order
-    if keys:
+    if len(keys) > 0:
         df = df[keys]
 
     for k, idx in varm_keys:
