@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ._aggregated import aggregate
+from ._aggregated import AggType, aggregate
 from ._out import _set_arr, _write_out
 from ._types import _Rep
 from ._use import _check_mask, _get_arr, _get_vec
@@ -15,6 +15,7 @@ __all__ = [
     "_get_vec",
     "_set_arr",
     "_write_out",
+    "AggType",
     "aggregate",
     "obs_df",
     "pca",
