@@ -613,3 +613,14 @@ def test_obs_var_df_use(adata: AnnData) -> None:
     )
     with pytest.raises(TypeError, match=r"`use` must be a layer"):
         sc.get.obs_df(adata, keys=["gene2"], use=A.obsm["eye"])
+
+
+def test_get_agg_type_is_public() -> None:
+    """`sc.get.AggType` matches the aggregate API alias (#3826)."""
+    from scanpy._utils import get_literal_vals
+    from scanpy.get._aggregated import AggType as _internal_agg_type
+
+    assert "AggType" in sc.get.__all__
+    assert set(get_literal_vals(sc.get.AggType)) == set(
+        get_literal_vals(_internal_agg_type)
+    )
