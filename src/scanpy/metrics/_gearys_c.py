@@ -226,18 +226,9 @@ def _gearys_c_inner_sparse_x_sparsevec(
         i_data = g.data[s]
         total += np.sum(i_data * ((x[i] - x[i_indices]) ** 2))
     numer = (n - 1) * total
-    # Expanded from 2 * W * ((x_k - x_k_bar) ** 2).sum(), but uses sparsity
-    # to skip some calculations
-    # fmt: off
-    denom = (
-        2 * w
-        * (
-            np.sum(x_data ** 2)
-            - np.sum(x_data * x_bar * 2)
-            + (x_bar ** 2) * n
-        )
-    )
-    # fmt: on
+    # Equivalent to 2 * W * ((x_k - x_k_bar) ** 2).sum(), using sparsity to
+    # aggregate implicit zeros without expanding the square
+    denom = 2 * w * (np.sum((x_data - x_bar) ** 2) + (n - len(x_data)) * x_bar**2)
     return numer / denom
 
 
