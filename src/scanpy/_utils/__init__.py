@@ -29,10 +29,12 @@ from typing import (
 from weakref import WeakSet
 
 import h5py
+import numba
 import numpy as np
 import pandas as pd
 from anndata._core.sparse_dataset import BaseCompressedSparseDataset
 from array_api_compat import array_namespace
+from fast_array_utils.numba import njit
 from fast_array_utils.types import HasArrayNamespace
 
 from .. import logging as logg
@@ -864,6 +866,10 @@ def _check_nonnegative_integers_in_mem(x: _MemoryArray, /) -> bool:
     data = x if isinstance(x, np.ndarray) else x.data
     if np.issubdtype(data.dtype, np.unsignedinteger):
         return True
+    # exact type: subclasses like `np.matrix` or masked arrays keep the numpy path
+    if type(data) is np.ndarray and data.dtype in (np.float32, np.float64):
+        flat = data.ravel(order="K")
+        return _all_nonnegative_integers(flat, n_blocks=numba.get_num_threads())
     # Check no negatives
     if np.signbit(data).any():
         return False
@@ -871,6 +877,20 @@ def _check_nonnegative_integers_in_mem(x: _MemoryArray, /) -> bool:
     elif issubclass(data.dtype.type, Integral):
         return True
     return not np.any((data % 1) != 0)
+
+
+@njit
+def _all_nonnegative_integers(data: NDArray[np.floating], *, n_blocks: int) -> bool:
+    """Check that all values are finite, integral and have no sign bit set."""
+    n = data.shape[0]
+    invalid = np.zeros(n_blocks, dtype=np.bool)
+    for block in numba.prange(n_blocks):
+        for i in range(block * n // n_blocks, (block + 1) * n // n_blocks):
+            x = data[i]
+            if np.signbit(x) or not np.isfinite(x) or x != np.floor(x):
+                invalid[block] = True
+                break
+    return not invalid.any()
 
 
 @check_nonnegative_integers.register(HasArrayNamespace)

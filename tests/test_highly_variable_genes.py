@@ -16,6 +16,7 @@ from pandas.testing import assert_frame_equal, assert_index_equal
 
 import scanpy as sc
 from scanpy._compat import CSRBase
+from scanpy.preprocessing import _highly_variable_genes as hvg
 from scanpy.preprocessing._highly_variable_genes import _expm1
 from testing.scanpy._helpers import _check_check_values_warnings
 from testing.scanpy._helpers.data import pbmc3k, pbmc68k_reduced
@@ -25,6 +26,8 @@ from testing.scanpy._pytest.params import ARRAY_TYPES, as_dense_jax_array
 if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any, Literal
+
+    from pytest_mock import MockerFixture
 
 FILE = Path(__file__).parent / Path("_scripts/seurat_hvg.csv")
 FILE_V3 = Path(__file__).parent / Path("_scripts/seurat_hvg_v3.csv.gz")
@@ -556,9 +559,12 @@ def test_duplicate_var_names(
 
 
 @needs.skmisc
-def test_seurat_v3_warning():
+@pytest.mark.parametrize("sparse", [True, False], ids=["csr", "dense"])
+def test_seurat_v3_warning(*, sparse: bool):
     pbmc = pbmc3k()[:200].copy()
     sc.pp.log1p(pbmc)
+    if not sparse:
+        pbmc.X = pbmc.X.toarray()
     with pytest.warns(
         UserWarning,
         match="`flavor='seurat_v3'` expects raw count data, but non-integers were found.",
@@ -573,6 +579,98 @@ def test_seurat_v3_degenerate() -> None:
     adata.X.data = np.abs(adata.X.data)
 
     sc.pp.highly_variable_genes(adata, flavor="seurat_v3")
+
+
+@needs.skmisc
+@pytest.mark.parametrize("dtype", [np.float32, np.int64])
+@pytest.mark.parametrize("batch_key", [None, "batch"])
+@pytest.mark.parametrize("flavor", ["seurat_v3", "seurat_v3_paper"])
+def test_seurat_v3_csr_matches_generic(
+    mocker: MockerFixture,
+    flavor: Literal["seurat_v3", "seurat_v3_paper"],
+    batch_key: str | None,
+    dtype,
+) -> None:
+    """The single-pass CSR path gives exactly the per-batch path’s result."""
+    rng = np.random.default_rng(0)
+    x = rng.negative_binomial(2, 0.3, size=(300, 120))
+    x[rng.random(x.shape) < 0.6] = 0
+    x[:, 0] = 0  # all-zero gene
+    x[:, 1] = 2  # constant gene
+    obs = pd.DataFrame(
+        {"batch": pd.Categorical(rng.choice(["c", "a", "b"], size=300))},
+        index=[f"cell{i}" for i in range(300)],
+    )
+    adata = AnnData(sps.csr_matrix(x.astype(dtype)), obs=obs)  # noqa: TID251
+    assert adata.X.has_canonical_format
+    # unsorted column indices take the per-batch path, even with a stale cached flag
+    adata_generic = adata.copy()
+    x_generic = adata_generic.X
+    assert x_generic.has_canonical_format
+    for lo, hi in itertools.pairwise(x_generic.indptr):
+        x_generic.indices[lo:hi] = x_generic.indices[lo:hi][::-1]
+        x_generic.data[lo:hi] = x_generic.data[lo:hi][::-1]
+
+    per_batch = mocker.spy(hvg, "_seurat_v3_norm_gene_var")
+    sc.pp.highly_variable_genes(
+        adata, flavor=flavor, n_top_genes=30, batch_key=batch_key
+    )
+    assert per_batch.call_count == 0
+    sc.pp.highly_variable_genes(
+        adata_generic, flavor=flavor, n_top_genes=30, batch_key=batch_key
+    )
+    assert per_batch.call_count == (1 if batch_key is None else 3)
+    assert_frame_equal(adata.var, adata_generic.var, check_exact=True)
+
+
+@needs.skmisc
+def test_seurat_v3_csr_warns_before_error(mocker: MockerFixture) -> None:
+    """On CSR, the non-count warning still comes when a later step fails."""
+    x = sps.random(100, 50, density=0.3, format="csr", dtype=np.float32, rng=0)
+    adata = AnnData(x)
+    mocker.patch.object(hvg, "_seurat_v3_reg_std", side_effect=ValueError("loess"))
+    with (
+        pytest.raises(ValueError, match="loess"),
+        pytest.warns(UserWarning, match="expects raw count data"),
+    ):
+        sc.pp.highly_variable_genes(adata, flavor="seurat_v3", n_top_genes=10)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.int64])
+def test_seurat_v3_mean_vars_csr(dtype) -> None:
+    """The one-pass CSR means and variances are those of `stats.mean_var` and `aggregate`."""
+    import numba
+
+    rng = np.random.default_rng(0)
+    x = rng.negative_binomial(2, 0.3, size=(300, 120)).astype(dtype)
+    x[rng.random(x.shape) < 0.6] = 0
+    x = sps.csr_matrix(x)  # noqa: TID251
+    codes = rng.integers(0, 3, size=300)
+    obs = pd.DataFrame(
+        {"b": pd.Categorical(codes)}, index=[f"cell{i}" for i in range(300)]
+    )
+    adata = AnnData(x, obs=obs)
+    agg = sc.get.aggregate(adata, by="b", func=["mean", "var"])
+    default_threads = numba.get_num_threads()
+    try:
+        for n_threads in sorted({1, 2, 3, numba.config.NUMBA_NUM_THREADS}):
+            numba.set_num_threads(n_threads)
+            df = pd.DataFrame(index=adata.var_names)
+            mean_vars = hvg._seurat_v3_mean_vars_csr(x, df, codes, 3)
+            assert mean_vars is not None
+            mean, var = stats.mean_var(x, axis=0, correction=1)
+            np.testing.assert_array_equal(df["means"].to_numpy(), mean)
+            np.testing.assert_array_equal(df["variances"].to_numpy(), var)
+            for b, (batch_mean, batch_var) in enumerate(mean_vars):
+                np.testing.assert_array_equal(batch_mean, agg.layers["mean"][b])
+                np.testing.assert_array_equal(batch_var, agg.layers["var"][b])
+    finally:
+        numba.set_num_threads(default_threads)
+
+    # a batch with a single cell takes the per-batch path
+    codes[0] = 3
+    df = pd.DataFrame(index=adata.var_names)
+    assert hvg._seurat_v3_mean_vars_csr(x, df, codes, 4) is None
 
 
 def test_batches() -> None:
