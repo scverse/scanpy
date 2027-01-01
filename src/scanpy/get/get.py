@@ -11,13 +11,12 @@ from scverse_misc import Deprecation, deprecated_arg
 
 from .._compat import CSBase
 from .._docs import DEPR_RAW
+from ._types import AdRef, ArrAcc, LayerAcc, MultiAcc  # noqa: TC001  # Needed at runtime for autodoc / Sphinx typing.get_type_hints
 from ._use import _get_arr, _ref_names, _resolve_layer, _resolve_obs
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
     from typing import Any, Literal
-
-    from ._types import AdRef, ArrAcc, LayerAcc, MultiAcc
 
 
 # --------------------------------------------------------------------------------
