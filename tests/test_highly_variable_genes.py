@@ -214,6 +214,16 @@ def test_pearson_residuals_inputchecks(
         )
 
 
+def test_pearson_residuals_unsorted_csc() -> None:
+    # Reversing observations can leave the row indices unsorted within each column.
+    counts = [[8, 1, 1], [0, 4, 2], [4, 1, 0], [1, 0, 3]]
+    x = sps.csc_matrix(counts, dtype=np.float64)[::-1]  # noqa: TID251
+    hvg = sc.experimental.pp.highly_variable_genes
+    expected = hvg(AnnData(x.sorted_indices()), n_top_genes=1, out=True)
+    actual = hvg(AnnData(x), n_top_genes=1, out=True)
+    assert_frame_equal(actual, expected)
+
+
 @pytest.mark.parametrize("subset", [True, False], ids=["subset", "full"])
 @pytest.mark.parametrize(
     "clip", [None, np.inf, 30], ids=["noclip", "infclip", "30clip"]
