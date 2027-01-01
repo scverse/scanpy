@@ -524,7 +524,7 @@ def _(mtx: DaskArray, ns: Collection[int]) -> DaskArray:
 @top_segment_proportions.register(CSBase)
 @top_segment_proportions.register(sparse.coo_matrix)
 @check_ns
-def _(mtx: CSBase | sparse.coo_matrix, ns: Collection[int]) -> DaskArray:
+def _(mtx: CSBase | sparse.coo_matrix, ns: Collection[int]) -> NDArray[np.float64]:
     if not isinstance(mtx, CSRBase):
         mtx = mtx.tocsr()
     return top_segment_proportions_sparse_csr(mtx.data, mtx.indptr, np.array(ns))
@@ -534,27 +534,26 @@ def _(mtx: CSBase | sparse.coo_matrix, ns: Collection[int]) -> DaskArray:
 def top_segment_proportions_sparse_csr(data, indptr, ns):
     # work around https://github.com/numba/numba/issues/5056
     indptr = indptr.astype(np.int64)
-    ns = ns.astype(np.int64)
-    ns = np.sort(ns)
+    ns = np.sort(ns.astype(np.int64))
     maxidx = ns[-1]
-    sums = np.zeros((indptr.size - 1), dtype=np.float64)
-    values = np.zeros((indptr.size - 1, len(ns)), dtype=np.float64)
-    # Just to keep it simple, as a dense matrix
-    partitioned = np.zeros((indptr.size - 1, maxidx), dtype=data.dtype)
+    sums = np.zeros(indptr.size - 1, dtype=np.float64)
+    values = np.zeros((indptr.size - 1, ns.size), dtype=np.float64)
     for i in numba.prange(indptr.size - 1):
-        start, end = indptr[i], indptr[i + 1]
-        sums[i] = np.sum(data[start:end])
-        if end - start <= maxidx:
-            partitioned[i, : end - start] = data[start:end]
-        elif (end - start) > maxidx:
-            partitioned[i, :] = -(np.partition(-data[start:end], maxidx))[:maxidx]
-        partitioned[i, :] = np.partition(partitioned[i, :], maxidx - ns)
-    partitioned = partitioned[:, ::-1][:, : ns[-1]]
-    acc = np.zeros((indptr.size - 1), dtype=np.float64)
-    prev = 0
-    # can’t use enumerate due to https://github.com/numba/numba/issues/2625
-    for j in range(ns.size):
-        acc += partitioned[:, prev : ns[j]].sum(axis=1)
-        values[:, j] = acc
-        prev = ns[j]
+        row = data[indptr[i] : indptr[i + 1]]
+        sums[i] = np.sum(row, dtype=np.float64)
+        if row.size < maxidx and (row < 0).any():
+            # negative values rank below implicit zeros, so pad with zeros as before
+            row = np.concatenate((row, np.zeros(maxidx - row.size, dtype=row.dtype)))
+        if row.size == 0:
+            continue
+        # move the largest `ns[j]` values of the row into its last `ns[j]` positions
+        row = np.partition(row, np.maximum(row.size - ns, 0))
+        acc = 0.0
+        prev = row.size
+        # can’t use enumerate due to https://github.com/numba/numba/issues/2625
+        for j in range(ns.size):
+            start = max(row.size - ns[j], 0)
+            acc += np.sum(row[start:prev], dtype=np.float64)
+            values[i, j] = acc
+            prev = start
     return values / sums.reshape((indptr.size - 1, 1))

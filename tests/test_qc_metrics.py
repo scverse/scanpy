@@ -125,16 +125,21 @@ def test_top_proportions(request: pytest.FixtureRequest, array_type):
     ids=lambda d: d.__name__,
 )
 def test_top_segments_sparse_small_int(dtype):
-    """Row sums must not overflow or fail for small integer dtypes."""
+    """Row sums must not overflow and negation-sensitive values must rank properly."""
     dense = (
         np.random
         .default_rng(0)
         .integers(1, min(np.iinfo(dtype).max, 1000), (3, 60))
         .astype(dtype)
     )
+    if np.issubdtype(dtype, np.signedinteger):
+        dense[0, 1] = np.iinfo(dtype).min
+    dense[2, 3:] = 0  # sparse row with nnz < min(ns)
     ns = np.array([5, 10])
-    expected = top_segment_proportions(dense, ns)
-    result = top_segment_proportions(sparse.csr_matrix(dense), ns)  # noqa: TID251
+    mtx = sparse.csr_matrix(dense)  # noqa: TID251
+    mtx.data[::7] = 0  # explicit zeros
+    expected = top_segment_proportions(mtx.toarray(), ns)
+    result = top_segment_proportions(mtx, ns)
     np.testing.assert_allclose(result, expected)
 
 
