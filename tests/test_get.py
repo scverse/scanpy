@@ -284,6 +284,74 @@ def test_df_multidim_array(adata: AnnData):
     pd.testing.assert_frame_equal(res, expected)
 
 
+def test_df_dataframe_and_series_chunks(adata: AnnData):
+    df_multi = pd.DataFrame(
+        {"col_a": [10, 20], "col_b": [30, 40]}, index=adata.obs_names
+    )
+    df_single = pd.DataFrame({"only": [5, 6]}, index=adata.obs_names)
+    s = pd.Series([100, 200], index=adata.obs_names, name="s_orig")
+    res = sc.get.df(
+        adata,
+        {
+            "multi": df_multi,
+            "single": df_single,
+            "series": s,
+        },
+    )
+    expected = pd.DataFrame(
+        {
+            "multi_col_a": [10, 20],
+            "multi_col_b": [30, 40],
+            "single": [5, 6],
+            "series": [100, 200],
+        },
+        index=adata.obs_names,
+    )
+    pd.testing.assert_frame_equal(res, expected)
+
+
+def test_df_sparse_and_2d_array_chunks(adata: AnnData):
+    sp = sparse.csr_matrix([[1], [2]])  # noqa: TID251
+    arr_2d_single = np.array([[3], [4]])
+    res = sc.get.df(
+        adata,
+        {
+            "sparse_col": sp,
+            "arr_single": arr_2d_single,
+        },
+    )
+    expected = pd.DataFrame(
+        {"sparse_col": [1, 2], "arr_single": [3, 4]},
+        index=adata.obs_names,
+    )
+    pd.testing.assert_frame_equal(res, expected)
+
+
+def test_df_errors(adata: AnnData):
+    with pytest.raises(ValueError, match="Unsupported array dimensionality 3"):
+        sc.get.df(adata, {"bad_ndim": np.zeros((2, 2, 2))})
+
+    df1 = pd.DataFrame({"x": [1, 2]}, index=adata.obs_names)
+    with pytest.raises(ValueError, match="Duplicate column name"):
+        sc.get.df(
+            adata,
+            {
+                "dup_x": df1,
+                "dup": pd.DataFrame({"x": [3, 4]}, index=adata.obs_names),
+            },
+        )
+
+    with pytest.raises(
+        ValueError, match="All accessors must align along expected dimension"
+    ):
+        sc.get.df(adata, {"o": "obs1"}, dim="var")
+
+    with pytest.raises(
+        ValueError, match="All accessors must align along the same dimension"
+    ):
+        sc.get.df(adata, {"o": "obs1", "v": "gene_symbols"})
+
+
 def test_repeated_gene_symbols():
     """Gene symbols column allows repeats, but we can't unambiguously get data for these values."""
     gene_symbols = [f"symbol_{i}" for i in ["a", "b", "b", "c"]]
