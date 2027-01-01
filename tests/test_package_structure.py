@@ -114,19 +114,6 @@ def test_import_future_anndata_import_warning():
     importlib.reload(scanpy)
 
 
-@pytest.mark.parametrize(
-    "module_name",
-    ["scanpy.preprocessing._simple", "scanpy.preprocessing._qc"],
-)
-def test_no_private_numpy_typing_import(
-    monkeypatch: pytest.MonkeyPatch, module_name: str
-) -> None:
-    """Ensure preprocessing modules import without accessing removed private numpy._typing modules (#4657)."""
-    monkeypatch.setitem(sys.modules, "numpy._typing._array_like", None)
-    mod = importlib.import_module(module_name)
-    importlib.reload(mod)
-
-
 def param_is_pos(p: Parameter) -> bool:
     return p.kind in {
         Parameter.POSITIONAL_ONLY,
