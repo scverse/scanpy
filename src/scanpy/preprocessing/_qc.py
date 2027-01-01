@@ -23,7 +23,7 @@ from scanpy.get._use import (
 )
 from scanpy.preprocessing._distributed import materialize_as_ndarray
 
-from .._compat import CSBase, CSRBase, DaskArray, warn
+from .._compat import CSBase, CSCBase, CSRBase, DaskArray, warn
 from .._docs import DEPR_RAW
 from .._settings import Default, settings
 from .._utils import _doc_params, axis_nnz
@@ -49,6 +49,180 @@ if TYPE_CHECKING:
 type QcVars = (
     Mapping[str, AdRef | str] | MultiAcc | Collection[AdRef | str] | AdRef | str
 )
+
+
+@njit
+def _csr_nnz_only(indptr, indices, obs_nnz, var_nnz):
+    for i in range(obs_nnz.shape[0]):
+        obs_nnz[i] = indptr[i + 1] - indptr[i]
+    for k in range(indices.shape[0]):
+        var_nnz[indices[k]] += 1
+
+
+@njit
+def _csr_nnz_and_qc_nonzero(
+    indptr, indices, data, qc_bits, *, obs_nnz, var_nnz, qc_sums
+):
+    n_obs = obs_nnz.shape[0]
+    n_qc = qc_sums.shape[0]
+    for i in range(n_obs):
+        start, end = indptr[i], indptr[i + 1]
+        obs_nnz[i] = end - start
+        for k in range(start, end):
+            j = indices[k]
+            var_nnz[j] += 1
+            bits = np.uint64(qc_bits[j])
+            if bits != 0:
+                v = data[k]
+                for q in range(n_qc):
+                    if (bits >> np.uint64(q)) & np.uint64(1):
+                        qc_sums[q, i] += v
+
+
+@njit
+def _csr_nnz_and_qc_with_zero(
+    indptr, indices, data, qc_bits, *, obs_nnz, var_nnz, qc_sums
+):
+    n_obs = obs_nnz.shape[0]
+    n_qc = qc_sums.shape[0]
+    for i in range(n_obs):
+        start, end = indptr[i], indptr[i + 1]
+        nz = 0
+        for k in range(start, end):
+            v = data[k]
+            if v == 0:
+                continue
+            j = indices[k]
+            nz += 1
+            var_nnz[j] += 1
+            if n_qc > 0:
+                bits = np.uint64(qc_bits[j])
+                if bits != 0:
+                    for q in range(n_qc):
+                        if (bits >> np.uint64(q)) & np.uint64(1):
+                            qc_sums[q, i] += v
+        obs_nnz[i] = nz
+
+
+def _csr_nnz_and_qc(
+    indptr, indices, data, qc_bits, *, has_zero, obs_nnz, var_nnz, qc_sums
+):
+    if not has_zero and qc_sums.shape[0] == 0:
+        _csr_nnz_only(indptr, indices, obs_nnz, var_nnz)
+    elif not has_zero:
+        _csr_nnz_and_qc_nonzero(
+            indptr,
+            indices,
+            data,
+            qc_bits,
+            obs_nnz=obs_nnz,
+            var_nnz=var_nnz,
+            qc_sums=qc_sums,
+        )
+    else:
+        _csr_nnz_and_qc_with_zero(
+            indptr,
+            indices,
+            data,
+            qc_bits,
+            obs_nnz=obs_nnz,
+            var_nnz=var_nnz,
+            qc_sums=qc_sums,
+        )
+
+
+@njit
+def _csc_nnz_and_qc(
+    indptr, indices, data, qc_bits, *, has_zero, obs_nnz, var_nnz, qc_sums
+):
+    n_vars = var_nnz.shape[0]
+    n_qc = qc_sums.shape[0]
+    for j in range(n_vars):
+        start, end = indptr[j], indptr[j + 1]
+        bits = np.uint64(qc_bits[j]) if n_qc > 0 else np.uint64(0)
+        if not has_zero and bits == 0:
+            var_nnz[j] = end - start
+            for k in range(start, end):
+                obs_nnz[indices[k]] += 1
+        else:
+            nz = 0
+            for k in range(start, end):
+                v = data[k]
+                if has_zero and v == 0:
+                    continue
+                i = indices[k]
+                nz += 1
+                obs_nnz[i] += 1
+                if bits != 0:
+                    for q in range(n_qc):
+                        if (bits >> np.uint64(q)) & np.uint64(1):
+                            qc_sums[q, i] += v
+            var_nnz[j] = nz
+
+
+def _sparse_qc_stats(x: CSRBase | CSCBase, qc_masks: dict[str, NDArray[np.bool]]):
+    """Compute obs/var nnz, sums, and qc_var sums for CSR/CSC without slicing copies."""
+    n_qc = len(qc_masks)
+    if (
+        n_qc > 64
+        or not (
+            np.issubdtype(x.dtype, np.integer)
+            or x.dtype in (np.float32, np.float64, np.bool)
+        )
+        or any(not np.issubdtype(m.dtype, np.bool) for m in qc_masks.values())
+    ):
+        return None
+    x.sum_duplicates()
+    n_obs, n_vars = x.shape
+    obs_sum = stats.sum(x, axis=1)
+    var_sum = stats.sum(x, axis=0)
+    has_zero = not bool(x.data.all())
+    if n_qc == 0:
+        qc_bits = np.empty(0, dtype=np.uint8)
+    else:
+        bits_dtype = np.uint8 if n_qc <= 8 else np.uint64
+        qc_bits = np.zeros(n_vars, dtype=bits_dtype)
+        for q, mask in enumerate(qc_masks.values()):
+            qc_bits |= np.asarray(mask, dtype=np.bool).astype(bits_dtype) << bits_dtype(
+                q
+            )
+    qc_sums = np.zeros((n_qc, n_obs), dtype=obs_sum.dtype)
+    if isinstance(x, CSRBase):
+        obs_nnz = np.empty(n_obs, dtype=x.indptr.dtype)
+        var_nnz = np.zeros(n_vars, dtype=np.int32 if n_obs < 2**31 else np.int64)
+        _csr_nnz_and_qc(
+            x.indptr,
+            x.indices,
+            x.data,
+            qc_bits,
+            has_zero=has_zero,
+            obs_nnz=obs_nnz,
+            var_nnz=var_nnz,
+            qc_sums=qc_sums,
+        )
+        var_nnz = var_nnz.astype(np.int64, copy=False)
+    else:
+        var_nnz = np.empty(n_vars, dtype=x.indptr.dtype)
+        obs_nnz = np.zeros(n_obs, dtype=np.int32 if n_vars < 2**31 else np.int64)
+        _csc_nnz_and_qc(
+            x.indptr,
+            x.indices,
+            x.data,
+            qc_bits,
+            has_zero=has_zero,
+            obs_nnz=obs_nnz,
+            var_nnz=var_nnz,
+            qc_sums=qc_sums,
+        )
+        obs_nnz = obs_nnz.astype(np.int64, copy=False)
+    qc_totals = {name: qc_sums[q] for q, name in enumerate(qc_masks)}
+    return (obs_nnz, obs_sum, qc_totals), (var_nnz, var_sum)
+
+
+def _obs_counts(x, precomputed):
+    if precomputed is not None:
+        return precomputed
+    return materialize_as_ndarray(axis_nnz(x, axis=1)), stats.sum(x, axis=1), None
 
 
 def _qc_masks(adata: AnnData, qc_vars: QcVars) -> dict[str, NDArray[np.bool]]:
@@ -94,6 +268,7 @@ def describe_obs(  # noqa: PLR0913
     inplace: bool = False,
     x=None,
     parallel=None,
+    _precomputed=None,
 ) -> pd.DataFrame | None:
     """Describe observations of anndata.
 
@@ -133,14 +308,13 @@ def describe_obs(  # noqa: PLR0913
         if isinstance(x, CSBase):
             x.eliminate_zeros()
     obs_metrics = pd.DataFrame(index=adata.obs_names)
-    obs_metrics[f"n_{var_type}_by_{expr_type}"] = materialize_as_ndarray(
-        axis_nnz(x, axis=1)
-    )
+    obs_nnz, total_counts, qc_totals = _obs_counts(x, _precomputed)
+    obs_metrics[f"n_{var_type}_by_{expr_type}"] = obs_nnz
     if log1p:
         obs_metrics[f"log1p_n_{var_type}_by_{expr_type}"] = np.log1p(
             obs_metrics[f"n_{var_type}_by_{expr_type}"]
         )
-    obs_metrics[f"total_{expr_type}"] = stats.sum(x, axis=1)
+    obs_metrics[f"total_{expr_type}"] = total_counts
     if log1p:
         obs_metrics[f"log1p_total_{expr_type}"] = np.log1p(
             obs_metrics[f"total_{expr_type}"]
@@ -152,8 +326,16 @@ def describe_obs(  # noqa: PLR0913
             obs_metrics[f"pct_{expr_type}_in_top_{n}_{var_type}"] = (
                 proportions[:, i] * 100
             )
-    for qc_var, mask in _qc_masks(adata, qc_vars).items():
-        obs_metrics[f"total_{expr_type}_{qc_var}"] = stats.sum(x[:, mask], axis=1)
+    qc_iter = (
+        qc_totals.items()
+        if qc_totals is not None
+        else (
+            (qc_var, stats.sum(x[:, mask], axis=1))
+            for qc_var, mask in _qc_masks(adata, qc_vars).items()
+        )
+    )
+    for qc_var, qc_total in qc_iter:
+        obs_metrics[f"total_{expr_type}_{qc_var}"] = qc_total
         if log1p:
             obs_metrics[f"log1p_total_{expr_type}_{qc_var}"] = np.log1p(
                 obs_metrics[f"total_{expr_type}_{qc_var}"]
@@ -187,6 +369,7 @@ def describe_var(
     inplace: bool = False,
     log1p: bool = True,
     x: CSBase | np.ndarray | None = None,
+    _precomputed=None,
 ) -> pd.DataFrame | None:
     """Describe variables of anndata.
 
@@ -217,9 +400,20 @@ def describe_var(
         if isinstance(x, CSBase):
             x.eliminate_zeros()
     var_metrics = pd.DataFrame(index=adata.var_names)
-    var_metrics[f"n_cells_by_{expr_type}"], var_metrics[f"mean_{expr_type}"] = (
-        materialize_as_ndarray((axis_nnz(x, axis=0), stats.mean(x, axis=0)))
+    if _precomputed is not None:
+        var_nnz, total_counts = _precomputed
+    else:
+        var_nnz, total_counts = materialize_as_ndarray((
+            axis_nnz(x, axis=0),
+            stats.sum(x, axis=0),
+        ))
+    mean_counts = (
+        total_counts / x.shape[0]
+        if x.shape[0] > 0
+        else materialize_as_ndarray(stats.mean(x, axis=0))
     )
+    var_metrics[f"n_cells_by_{expr_type}"] = var_nnz
+    var_metrics[f"mean_{expr_type}"] = mean_counts
     if log1p:
         var_metrics[f"log1p_mean_{expr_type}"] = np.log1p(
             var_metrics[f"mean_{expr_type}"]
@@ -227,7 +421,7 @@ def describe_var(
     var_metrics[f"pct_dropout_by_{expr_type}"] = (
         1 - var_metrics[f"n_cells_by_{expr_type}"] / x.shape[0]
     ) * 100
-    var_metrics[f"total_{expr_type}"] = stats.sum(x, axis=0)
+    var_metrics[f"total_{expr_type}"] = total_counts
     if log1p:
         var_metrics[f"log1p_total_{expr_type}"] = np.log1p(
             var_metrics[f"total_{expr_type}"]
@@ -369,8 +563,14 @@ def calculate_qc_metrics(  # noqa: PLR0913
         raise TypeError(msg)
     # Pass X so I only have to do it once
     x = _get_arr(adata, _resolve_layer(use), use_raw=use_raw, layer=layer)
-    if isinstance(x, CSBase):
+    sparse_stats = None
+    if isinstance(x, CSRBase | CSCBase):
+        if percent_top:
+            x.eliminate_zeros()
+        sparse_stats = _sparse_qc_stats(x, _qc_masks(adata, qc_vars))
+    elif isinstance(x, CSBase):
         x.eliminate_zeros()
+    obs_pre, var_pre = sparse_stats if sparse_stats is not None else (None, None)
 
     obs_metrics = describe_obs(
         adata,
@@ -381,6 +581,7 @@ def calculate_qc_metrics(  # noqa: PLR0913
         inplace=False,
         x=x,
         log1p=log1p,
+        _precomputed=obs_pre,
     )
     var_metrics = describe_var(
         adata,
@@ -389,6 +590,7 @@ def calculate_qc_metrics(  # noqa: PLR0913
         inplace=False,
         x=x,
         log1p=log1p,
+        _precomputed=var_pre,
     )
 
     vals = QcMetricsResult(obs_metrics, var_metrics)

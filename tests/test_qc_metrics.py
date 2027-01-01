@@ -401,3 +401,58 @@ def test_qc_metrics_out_mapping(adata: AnnData) -> None:
     assert "only_obs" not in adata.varm
     with pytest.raises(TypeError, match=r"must be written to one of \['obsm'\]"):
         sc.pp.calculate_qc_metrics(adata, out={"obs": A.obs["x"]})
+
+
+@pytest.mark.parametrize(
+    "sparse_cls",
+    [sparse.csr_array, sparse.csc_array],  # noqa: TID251
+)
+def test_sparse_qc_fallback_and_nonbool_masks(sparse_cls) -> None:
+    rng = np.random.default_rng(42)
+    dense = rng.integers(0, 10, size=(12, 20)).astype(np.float32)
+    dense[dense < 5] = 0
+
+    # Non-boolean integer masks fall back cleanly to match dense behavior
+    var = pd.DataFrame(
+        {
+            "qc_a": np.array(
+                [2 if j % 3 == 0 else 0 for j in range(20)], dtype=np.int64
+            ),
+            "qc_b": np.array(
+                [5 if j % 4 == 0 else 0 for j in range(20)], dtype=np.int64
+            ),
+            "qc_bool": np.array([j % 3 == 0 for j in range(20)], dtype=bool),
+        },
+        index=[f"g{j}" for j in range(20)],
+    )
+    adata_sp = AnnData(sparse_cls(dense), var=var.copy())
+    adata_dn = AnnData(dense.copy(), var=var.copy())
+    obs_sp, var_sp = sc.pp.calculate_qc_metrics(
+        adata_sp, qc_vars=["qc_a", "qc_b"], percent_top=None
+    )
+    obs_dn, var_dn = sc.pp.calculate_qc_metrics(
+        adata_dn, qc_vars=["qc_a", "qc_b"], percent_top=None
+    )
+    pd.testing.assert_frame_equal(obs_sp, obs_dn, check_dtype=False)
+    pd.testing.assert_frame_equal(var_sp, var_dn, check_dtype=False)
+
+    # Explicit stored zeros in sparse matrix with boolean qc_vars
+    sp_with_zeros = sparse_cls(dense)
+    sp_with_zeros.data[0] = 0
+    dense_with_zero = sp_with_zeros.toarray()
+    obs_z_sp, var_z_sp = sc.pp.calculate_qc_metrics(
+        AnnData(sp_with_zeros, var=var.copy()), qc_vars=["qc_bool"], percent_top=None
+    )
+    obs_z_dn, var_z_dn = sc.pp.calculate_qc_metrics(
+        AnnData(dense_with_zero, var=var.copy()), qc_vars=["qc_bool"], percent_top=None
+    )
+    pd.testing.assert_frame_equal(obs_z_sp, obs_z_dn, check_dtype=False)
+    pd.testing.assert_frame_equal(var_z_sp, var_z_dn, check_dtype=False)
+
+    # Fallback path for n_qc > 64 boolean qc_vars
+    from scanpy.preprocessing._qc import _sparse_qc_stats
+
+    many_masks = {
+        f"q{k}": np.array([(j + k) % 3 == 0 for j in range(20)]) for k in range(65)
+    }
+    assert _sparse_qc_stats(sparse_cls(dense), many_masks) is None
