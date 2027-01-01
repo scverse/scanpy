@@ -928,16 +928,16 @@ def select_groups(
     if f"{key}_masks" in adata.uns:
         groups_masks_obs = adata.uns[f"{key}_masks"]
     else:
-        groups_masks_obs = np.zeros(
-            (len(adata.obs[key].cat.categories), adata.obs[key].size), dtype=bool
-        )
-        for iname, name in enumerate(adata.obs[key].cat.categories):
+        codes = adata.obs[key].cat.codes.to_numpy()
+        groups_masks_obs = np.zeros((len(groups_order), codes.size), dtype=bool)
+        present = np.bincount(codes[codes >= 0], minlength=len(groups_order)) > 0
+        for iname in range(len(groups_order)):
             # if the name is not found, fallback to index retrieval
-            if name in adata.obs[key].array:
-                mask_obs = name == adata.obs[key].to_numpy()
-            else:
-                mask_obs = str(iname) == adata.obs[key].to_numpy()
-            groups_masks_obs[iname] = mask_obs
+            code = (
+                iname if present[iname] else groups_order.get_indexer([str(iname)])[0]
+            )
+            if code >= 0:
+                np.equal(codes, code, out=groups_masks_obs[iname])
     if groups_order_subset == "all":
         return groups_order.to_numpy(), groups_masks_obs
 
