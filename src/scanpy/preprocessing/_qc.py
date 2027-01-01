@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection
 
     from anndata import AnnData
-    from numpy._typing._array_like import NDArray
+    from numpy.typing import NDArray
 
     from ..get._out import OutKind
     from ..get._types import LayerAcc
