@@ -16,6 +16,7 @@ useful formats.
    :nosignatures:
    :toctree: generated/
 
+   get.df
    get.obs_df
    get.var_df
    get.pca

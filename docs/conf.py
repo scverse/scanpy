@@ -276,6 +276,29 @@ nitpick_ignore = [
     ("py:class", "scanpy.tools._types.DensmapMethodKwds"),
     ("py:class", "scanpy._settings.presets.Default"),
     ("py:class", "scanpy_v1_plotting._compat.Default"),
+    ("py:class", "scanpy.get._types.ArrAcc"),
+    ("py:class", "scanpy.get._types.AdRef"),
+    ("py:class", "scanpy.get.ArrAcc"),
+    ("py:class", "scanpy.get.AdRef"),
+    ("py:class", "anndata.acc.AdRef"),
+    ("py:class", "anndata.acc.GraphAcc"),
+    ("py:class", "anndata.acc.LayerAcc"),
+    ("py:class", "anndata.acc.MultiAcc"),
+    ("py:obj", "scanpy.get._types.ArrAcc"),
+    ("py:obj", "scanpy.get._types.AdRef"),
+    ("py:obj", "scanpy.get.ArrAcc"),
+    ("py:obj", "scanpy.get.AdRef"),
+    ("py:obj", "anndata.acc.AdRef"),
+    ("py:obj", "anndata.acc.GraphAcc"),
+    ("py:obj", "anndata.acc.LayerAcc"),
+    ("py:obj", "anndata.acc.MultiAcc"),
+    ("py:mod", "anndata.acc"),
+    ("py:type", "scanpy.get._types.ArrAcc"),
+    ("py:type", "scanpy.get.ArrAcc"),
+]
+
+nitpick_ignore_regex = [
+    (r"py:.*", r".*(ArrAcc|AdRef|anndata\.acc|GraphAcc|LayerAcc|MultiAcc).*"),
 ]
 
 # Options for plot examples
