@@ -337,7 +337,7 @@ def test_df_errors(adata: AnnData):
             adata,
             {
                 "dup_x": df1,
-                "dup": pd.DataFrame({"x": [3, 4]}, index=adata.obs_names),
+                "dup": pd.DataFrame({"x": [3, 4], "y": [5, 6]}, index=adata.obs_names),
             },
         )
 
