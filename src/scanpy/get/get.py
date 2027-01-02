@@ -236,28 +236,51 @@ def _normalize_accs(
     raise TypeError(msg)
 
 
+def _dim_for_str_acc(adata: AnnData, acc: str) -> Literal["obs", "var"] | None:
+    from ._types import AdRef, GraphAcc, MultiAcc
+
+    try:
+        from anndata.acc import A
+
+        resolved = A.resolve(acc)
+        if isinstance(resolved, AdRef):
+            return next(iter(resolved.dims))
+        if isinstance(resolved, MultiAcc | GraphAcc):
+            return resolved.dim
+    except (ValueError, KeyError, TypeError, ImportError):
+        pass
+    return "obs" if acc in adata.obs else "var" if acc in adata.var else None
+
+
 def _dim_for_acc(
     adata: AnnData, acc: ArrAcc | AdRef | str
 ) -> Literal["obs", "var"] | None:
     from ._types import AdRef, GraphAcc, MultiAcc
 
+    if isinstance(acc, str):
+        return _dim_for_str_acc(adata, acc)
     if isinstance(acc, AdRef):
         return next(iter(acc.dims))
     if isinstance(acc, MultiAcc | GraphAcc):
         return acc.dim
-    if isinstance(acc, str):
-        try:
-            from anndata.acc import A
-
-            resolved = A.resolve(acc)
-            if isinstance(resolved, AdRef):
-                return next(iter(resolved.dims))
-            if isinstance(resolved, MultiAcc | GraphAcc):
-                return resolved.dim
-        except (ValueError, KeyError, TypeError, ImportError):
-            pass
-        return "obs" if acc in adata.obs else "var" if acc in adata.var else None
-    return None
+    n_rows = (
+        len(acc)
+        if isinstance(acc, pd.Series | pd.DataFrame)
+        else acc.shape[0]
+        if isinstance(acc, np.ndarray | CSBase)
+        else None
+    )
+    res: Literal["obs", "var"] | None = None
+    if n_rows is not None:
+        if hasattr(acc, "index") and acc.index.equals(adata.obs_names):
+            res = "obs"
+        elif hasattr(acc, "index") and acc.index.equals(adata.var_names):
+            res = "var"
+        elif n_rows == adata.n_obs:
+            res = "obs"
+        elif n_rows == adata.n_vars:
+            res = "var"
+    return res
 
 
 def _detect_dim(
@@ -305,6 +328,9 @@ def _val_to_chunk(
         val = val.toarray()
 
     arr = np.asarray(val)
+    if arr.ndim > 2:
+        msg = f"Unsupported array dimensionality {arr.ndim}."
+        raise ValueError(msg)
     if arr.ndim == 1 or (arr.ndim == 2 and arr.shape[1] == 1):
         return pd.Series(np.ravel(arr), index=expected_index, name=name)
     if arr.ndim == 2:
@@ -321,7 +347,9 @@ def _extract_chunk(
     target_dim: Literal["obs", "var"],
     expected_index: pd.Index,
 ) -> pd.Series | pd.DataFrame:
-    if isinstance(acc, str):
+    if isinstance(acc, pd.Series | pd.DataFrame | np.ndarray | CSBase):
+        val = acc
+    elif isinstance(acc, str):
         if target_dim == "obs" and acc in adata.obs:
             val = adata.obs[acc]
         elif target_dim == "var" and acc in adata.var:
@@ -366,7 +394,7 @@ def df(
 
     Returns
     -------
-    A :class:`~pandas.DataFrame` with `adata.obs_names` (if observation-aligned) or
+    A DataFrame with `adata.obs_names` (if observation-aligned) or
     `adata.var_names` (if variable-aligned) as its index.
     """
     named_accs = _normalize_accs(accs)
